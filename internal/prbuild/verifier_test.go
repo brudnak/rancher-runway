@@ -52,10 +52,10 @@ func TestParsePRBuildPullRequestURL(t *testing.T) {
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
-			target, err := parsePRBuildPullRequestURL(testCase.input)
+			target, err := ParsePullRequestURL(testCase.input)
 			if testCase.wantError {
 				if err == nil {
-					t.Fatalf("parsePRBuildPullRequestURL(%q) unexpectedly succeeded: %+v", testCase.input, target)
+					t.Fatalf("ParsePullRequestURL(%q) unexpectedly succeeded: %+v", testCase.input, target)
 				}
 				var inputErr *imagelookup.InputError
 				if !errors.As(err, &inputErr) {
@@ -64,7 +64,7 @@ func TestParsePRBuildPullRequestURL(t *testing.T) {
 				return
 			}
 			if err != nil {
-				t.Fatalf("parsePRBuildPullRequestURL(%q): %v", testCase.input, err)
+				t.Fatalf("ParsePullRequestURL(%q): %v", testCase.input, err)
 			}
 			if target.owner != testCase.wantOwner || target.repository != testCase.wantRepo || target.number != testCase.wantNum {
 				t.Fatalf("target = %+v, want owner=%q repo=%q number=%d", target, testCase.wantOwner, testCase.wantRepo, testCase.wantNum)

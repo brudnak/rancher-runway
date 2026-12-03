@@ -118,7 +118,7 @@ func TestControlPanelNavigationUsesSearchableGroupedWorkspaces(t *testing.T) {
 }
 
 func TestControlPanelTabsUseMeaningfulGeometryNeutralStatuses(t *testing.T) {
-	source := controlPanelTabsSource(t)
+	source := controlPanelTabsSource(t) + controlPanelVueSource(t, "panel-navigation.mjs")
 
 	for _, marker := range []string{
 		`v-if="tabStatus(tab.id).visible"`,

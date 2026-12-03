@@ -57,7 +57,11 @@ func (s *issuePackageService) importPackage(pkg issuePackage, artifacts map[stri
 		}
 		if session.Status == "active" {
 			session.Status = "completed"
-			session.FinishedAt = time.Now().UTC()
+			session.FinishedAt = pkg.UpdatedAt
+			// The exporting machine's clock can be ahead of the local import time.
+			if session.FinishedAt.Before(session.StartedAt) {
+				session.FinishedAt = session.StartedAt
+			}
 			session.Finding = "inconclusive"
 			session.Conclusion = strings.TrimSpace(session.Conclusion + "\n\nImported while active; execution was not resumed. This is a preserved, incomplete attempt.")
 		}

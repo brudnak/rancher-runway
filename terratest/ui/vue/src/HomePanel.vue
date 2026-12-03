@@ -12,6 +12,7 @@ import {myWorkRows,myWorkMetrics} from './my-work.mjs';
 import {openIssueReadiness} from './issue-readiness-store.mjs';
 import {activeTab,previousWorkspaceTab,state,bootPending,refreshError,refreshChecks,manualRefreshInFlight,setActivePanelTab} from './store.js';
 import {filterWorkspaceTools,homeSnapshot,toolGroups,workspaceTool} from './home-workspace.mjs';
+import {workspaceShortcutAvailable} from './panel-navigation.mjs';
 const work=computed(()=>myWorkSnapshot.value);
 const metrics=computed(()=>myWorkMetrics(myWorkRows(work.value,issuePackageSummaries.value)));
 const recent=computed(()=>[...issuePackageSummaries.value].sort((a,b)=>String(b.updatedAt).localeCompare(String(a.updatedAt))).slice(0,4));
@@ -27,7 +28,13 @@ const sections=computed(()=>homeLayout.value==='ready'?['ready','continue']:['co
 const dateLabel=new Intl.DateTimeFormat(undefined,{weekday:'long',month:'long',day:'numeric'}).format(new Date());
 const observed=value=>value?new Date(value).toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):'';
 async function findTools(){directoryOpen.value=true;await nextTick();searchInput.value?.focus();searchInput.value?.scrollIntoView({block:'center',behavior:'instant'});}
-function shortcut(event){if(activeTab.value==='home'&&event.key==='/'&&!event.metaKey&&!event.ctrlKey&&!event.altKey&&!event.target.closest?.('input,textarea,select,[contenteditable="true"]')){event.preventDefault();findTools();}}
+function shortcut(event) {
+  if (activeTab.value !== 'home' || event.key !== '/' || event.metaKey || event.ctrlKey || event.altKey) return;
+  if (event.target.closest?.('input, textarea, select, [contenteditable="true"], #workspace-picker, #runway-app-menu')) return;
+  if (!workspaceShortcutAvailable(event)) return;
+  event.preventDefault();
+  findTools();
+}
 onMounted(()=>{window.addEventListener('keydown',shortcut);void refreshMyWork();});
 onBeforeUnmount(()=>window.removeEventListener('keydown',shortcut));
 watch(activeTab,tab=>{if(tab==='home')void refreshMyWork();});

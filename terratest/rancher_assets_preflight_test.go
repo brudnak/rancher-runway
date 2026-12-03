@@ -115,7 +115,7 @@ YAML
 				}
 				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
 			})}}
-			summary, err := checkPlannedRancherAssets(t.Context(), "helm install rancher the-chart --set hostname=fixture.test", "1.36.0", images, catalog)
+			summary, err := checkPlannedRancherAssets(t.Context(), "helm install rancher the-chart --set hostname=fixture.test", "1.36.0", images, catalog, nil)
 			if (err != nil) != tc.mismatch {
 				t.Fatalf("summary=%s err=%v", summary, err)
 			}

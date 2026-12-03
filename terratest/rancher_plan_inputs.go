@@ -29,14 +29,14 @@ func getRequestedAgentImageOverrides(totalHAs int) ([]string, error) {
 }
 
 func normalizeCustomAgentImage(image string) (string, error) {
-	registry, repository, tag, err := imagelookup.ParseRegistryImage(image)
+	ref, err := imagelookup.ParseTaggedInstallImage(image)
 	if err != nil {
 		return "", fmt.Errorf("invalid custom Rancher agent image %q: %w", image, err)
 	}
-	if pathBase := repository[strings.LastIndex(repository, "/")+1:]; pathBase != "rancher-agent" {
+	if pathBase := ref.Repository[strings.LastIndex(ref.Repository, "/")+1:]; pathBase != "rancher-agent" {
 		return "", fmt.Errorf("custom Rancher agent image repository must end in /rancher-agent, got %q", image)
 	}
-	return registry + "/" + repository + ":" + tag, nil
+	return ref.Canonical, nil
 }
 
 func validateCustomAgentImage(image string) error {
@@ -104,14 +104,17 @@ func getRequestedRKE2Versions(totalHAs int) ([]string, error) {
 		return normalized, nil
 	}
 
-	requestedVersion, err := normalizeRKE2VersionInput(viper.GetString("k8s.version"))
-	if err != nil {
-		return nil, fmt.Errorf("set k8s.version for a single HA or k8s.versions with %d entries", totalHAs)
-	}
 	if totalHAs > 1 {
 		return nil, fmt.Errorf("total_has is %d, so k8s.versions must contain %d versions in manual mode", totalHAs, totalHAs)
 	}
-
+	configured := strings.TrimSpace(viper.GetString("k8s.version"))
+	if configured == "" {
+		return nil, fmt.Errorf("set k8s.version or provide one entry in k8s.versions for a single HA")
+	}
+	requestedVersion, err := normalizeRKE2VersionInput(configured)
+	if err != nil {
+		return nil, fmt.Errorf("k8s.version is invalid: %w", err)
+	}
 	return []string{requestedVersion}, nil
 }
 
@@ -126,7 +129,8 @@ func rke2ChecksumForVersion(version string) (string, error) {
 		return checksum, nil
 	}
 
-	if strings.TrimSpace(viper.GetString("k8s.version")) == version {
+	configuredVersion, err := normalizeRKE2VersionInput(viper.GetString("k8s.version"))
+	if err == nil && configuredVersion == version {
 		if checksum := strings.TrimSpace(viper.GetString("rke2.install_script_sha256")); checksum != "" {
 			return checksum, nil
 		}
@@ -210,6 +214,7 @@ func classifyRancherVersionOrImage(value string) (buildType string, minorLine st
 }
 
 func rancherVersionHintFromImageTag(tag string) string {
+	tag, _, _ = strings.Cut(tag, "@")
 	tag = imagelookup.NormalizeVersionInput(tag)
 	if _, _, err := classifyRancherVersion(tag); err == nil {
 		return tag
@@ -231,10 +236,11 @@ func parseCustomRancherImageRequest(value string) (customRancherImageRequest, bo
 		return customRancherImageRequest{}, false, nil
 	}
 
-	registry, repository, tag, err := imagelookup.ParseRegistryImage(value)
+	ref, err := imagelookup.ParseTaggedInstallImage(value)
 	if err != nil {
 		return customRancherImageRequest{}, true, fmt.Errorf("invalid custom Rancher image %q: %w", value, err)
 	}
+	repository := ref.Repository
 	pathBase := repository[strings.LastIndex(repository, "/")+1:]
 	var serverRepository, agentRepository string
 	switch pathBase {
@@ -245,16 +251,25 @@ func parseCustomRancherImageRequest(value string) (customRancherImageRequest, bo
 		serverRepository = repository
 		agentRepository = strings.TrimSuffix(repository, "/rancher-server") + "/rancher-agent"
 	case "rancher-agent":
+		if ref.Digest != "" {
+			return customRancherImageRequest{}, true, fmt.Errorf("enter the pinned server image in Rancher version and the pinned agent in the agent image field")
+		}
 		agentRepository = repository
 		serverRepository = strings.TrimSuffix(repository, "/rancher-agent") + "/rancher"
 	default:
 		return customRancherImageRequest{}, true, fmt.Errorf("custom Rancher image repository must end in /rancher-server, /rancher, or /rancher-agent, got %q", value)
 	}
 
+	serverTag := ref.Tag
+	derivedAgent := ref.Registry + "/" + agentRepository + ":" + ref.Tag
+	if ref.Digest != "" {
+		serverTag += "@" + ref.Digest
+		derivedAgent = "" // An agent manifest must have its own verified digest.
+	}
 	return customRancherImageRequest{
-		serverRepository: registry + "/" + serverRepository,
-		tag:              tag,
-		agentImage:       registry + "/" + agentRepository + ":" + tag,
+		serverRepository: ref.Registry + "/" + serverRepository,
+		tag:              serverTag,
+		agentImage:       derivedAgent,
 	}, true, nil
 }
 

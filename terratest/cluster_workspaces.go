@@ -54,11 +54,14 @@ func (p *localControlPanel) clusterWorkspacesPath() string {
 }
 
 func (p *localControlPanel) loadClusterWorkspacesLocked() error {
+	return p.readClusterWorkspaces(p.clusterWorkspacesPath())
+}
+func (p *localControlPanel) readClusterWorkspaces(path string) error {
 	if p.clusterWorkspaces != nil {
 		return nil
 	}
 	manifest := clusterWorkspaceManifest{Version: 1}
-	raw, err := os.ReadFile(p.clusterWorkspacesPath())
+	raw, err := os.ReadFile(path)
 	if err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("cluster workspace history could not be read: %w", err)
 	}

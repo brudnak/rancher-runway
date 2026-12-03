@@ -12,6 +12,8 @@ The remaining-work chart records up to 60 observations for the same repository, 
 
 Use [Issue Packages](issue-packages.md) to edit plans, manage bucket placement, and export individual packages or the full library.
 
+From a connected AI client, ask “Which of my assigned issues have fixes ready to test?” Runway can check GitHub for current assignments, look up each issue in the saved readiness briefing and suggest a next check when an observation is missing. [Start with assigned work](assistant.md#start-with-assigned-work)
+
 The daily briefing above the milestone intake reports observed build availability, **QA template found on GitHub**, and missing locally saved test cases. Enable automatic scans in Settings, or use **Scan now**. Reports retain their scope and time across restarts; their scope refresh updates the intake snapshot while preserving package placement. See [Issue readiness](issue-readiness.md) for evidence rules and scan limits.
 
 ## Release trackers

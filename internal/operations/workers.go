@@ -93,3 +93,10 @@ func (w *Workers) Wait(ctx context.Context) error {
 		return ctx.Err()
 	}
 }
+
+// Active returns the number of registered workers that have yet to finish.
+func (w *Workers) Active() int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.active
+}

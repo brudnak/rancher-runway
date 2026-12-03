@@ -65,6 +65,11 @@ func (h ImageHandlers) Inspect(w http.ResponseWriter, request *http.Request) {
 		http.Error(w, imagelookup.SafeError(err), imagelookup.HTTPStatus(err))
 		return
 	}
+	sourceOnly := request.URL.Query().Get("view") == "source"
+	if sourceOnly {
+		payload.IncludeBuildYAML = false
+		payload.SkipTagMetadata = true
+	}
 	timeout := imagelookup.SearchTimeout
 	if payload.IncludeBuildYAML {
 		timeout = imagelookup.InspectTimeout
@@ -74,6 +79,10 @@ func (h ImageHandlers) Inspect(w http.ResponseWriter, request *http.Request) {
 	response, err := h.Backend().Inspect(ctx, payload)
 	if err != nil {
 		http.Error(w, imagelookup.SafeError(err), imagelookup.HTTPStatus(err))
+		return
+	}
+	if sourceOnly {
+		WriteJSON(w, map[string]string{"source": response.PrimeHead.Source})
 		return
 	}
 	WriteJSON(w, response)

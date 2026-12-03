@@ -286,6 +286,11 @@ func (s *interactiveServer) registerHandlersAt(mux *http.ServeMux, initialVersio
 			}
 		}
 
+		reviewID, err := randomConfirmationToken()
+		if err != nil {
+			http.Error(w, "could not create a plan review ID", http.StatusInternalServerError)
+			return
+		}
 		if err := updateAutoModeConfigFile(s.configPath, req); err != nil {
 			http.Error(w, fmt.Sprintf("failed to update tool-config.yml: %v", err), http.StatusInternalServerError)
 			return
@@ -303,6 +308,7 @@ func (s *interactiveServer) registerHandlersAt(mux *http.ServeMux, initialVersio
 		}
 		s.submitted = true
 		s.phase = phaseResolving
+		s.reviewID = reviewID
 		s.logs = nil
 		s.planText = ""
 		s.resolveErr = ""
@@ -310,9 +316,9 @@ func (s *interactiveServer) registerHandlersAt(mux *http.ServeMux, initialVersio
 		s.mu.Unlock()
 
 		s.broadcast(interactiveEvent{Type: "phase", Phase: phaseResolving})
-		writeJSON(w, map[string]string{"status": "resolving"})
+		writeJSON(w, map[string]string{"status": "resolving", "reviewId": reviewID})
 
-		go s.runResolution()
+		go s.runResolution(reviewID)
 	})
 
 	mux.HandleFunc(interactiveSetupPath(basePath, "/state"), func(w http.ResponseWriter, r *http.Request) {
@@ -328,6 +334,7 @@ func (s *interactiveServer) registerHandlersAt(mux *http.ServeMux, initialVersio
 		s.mu.Lock()
 		snapshot := interactiveSetupSnapshot{
 			Phase:     s.phase,
+			ReviewID:  s.reviewID,
 			Logs:      append([]string(nil), s.logs...),
 			Plan:      s.planText,
 			Error:     s.resolveErr,
@@ -359,8 +366,14 @@ func (s *interactiveServer) registerHandlersAt(mux *http.ServeMux, initialVersio
 		s.mu.Lock()
 		plans := s.plans
 		phase := s.phase
+		reviewID := s.reviewID
 		s.mu.Unlock()
 
+		if (shouldContinue || r.FormValue("reviewId") != "") && (phase != phaseReview || reviewID == "" || r.FormValue("reviewId") != reviewID) {
+			w.Header().Set("X-Runway-Review-Expired", "true")
+			http.Error(w, "the reviewed plan changed; review the current plan before approving it", http.StatusConflict)
+			return
+		}
 		if s.responseHandler != nil {
 			if phase == phaseResolving || (shouldContinue && phase != phaseReview) {
 				http.Error(w, "resolve and review the setup plan before continuing", http.StatusConflict)
@@ -374,6 +387,7 @@ func (s *interactiveServer) registerHandlersAt(mux *http.ServeMux, initialVersio
 
 			s.mu.Lock()
 			s.phase = phaseEditor
+			s.reviewID = ""
 			s.logs = nil
 			s.planText = ""
 			s.resolveErr = ""
@@ -434,6 +448,7 @@ func (s *interactiveServer) registerHandlersAt(mux *http.ServeMux, initialVersio
 		phase := s.phase
 		logsCopy := append([]string(nil), s.logs...)
 		planText := s.planText
+		reviewID := s.reviewID
 		resolveErr := s.resolveErr
 		sub := make(chan interactiveEvent, 256)
 		s.subscribers = append(s.subscribers, sub)
@@ -445,7 +460,7 @@ func (s *interactiveServer) registerHandlersAt(mux *http.ServeMux, initialVersio
 			writeSSE(w, flusher, interactiveEvent{Type: "log", Line: line})
 		}
 		if planText != "" {
-			writeSSE(w, flusher, interactiveEvent{Type: "plan", Plan: planText})
+			writeSSE(w, flusher, interactiveEvent{Type: "plan", Plan: planText, ReviewID: reviewID})
 		}
 		if resolveErr != "" {
 			writeSSE(w, flusher, interactiveEvent{Type: "error", Error: resolveErr})

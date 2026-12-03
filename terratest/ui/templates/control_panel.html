@@ -242,7 +242,7 @@
       padding: 0.375rem;
       box-shadow: var(--runway-shadow);
     }
-    .panel-nav:has(.panel-workspace-picker, .runway-app-menu) { z-index: 45; }
+    .panel-nav:has(.panel-workspace-picker, .runway-app-menu, #runway-ai-connection) { z-index: 45; }
     .workspace-nav { min-width: 0; }
     .panel-nav-primary { display: flex; align-items: stretch; gap: 0.375rem; }
     .panel-nav button { appearance: none; font: inherit; cursor: pointer; }
@@ -879,7 +879,7 @@
 
   <div id="controlPanelModalsVue" class="contents"></div>
 
-  <script type="application/json" id="control-panel-data">{"token":"{{.Token}}","build":{{.Build}}}</script>
+  <script type="application/json" id="control-panel-data">{"token":"{{.Token}}","build":{{.Build}},"localMCPReady":{{.LocalMCPReady}}}</script>
   <script src="/setup-editor/static/interactive_setup.js?token={{.Token}}" defer></script>
   <script type="module" src="/static/control_panel_header_vue.js"></script>
 </body>

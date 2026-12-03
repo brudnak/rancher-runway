@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/brudnak/ha-rancher-rke2/internal/buildinfo"
+	"github.com/brudnak/ha-rancher-rke2/internal/runwayagent"
 	harancher "github.com/brudnak/ha-rancher-rke2/terratest"
 )
 
@@ -85,6 +86,15 @@ func run(args []string) error {
 	case "-h", "--help", "help":
 		printUsage()
 		return nil
+	case "agent", "mcp", "agent-host":
+		return runwayagent.Run(args, func(root string) (string, error) {
+			if root != "" {
+				return walkToRepoRoot(root)
+			}
+			return resolveRepoRoot("")
+		}, os.Stdin, os.Stdout)
+	case "capabilities":
+		return runCapabilities(args[1:], os.Stdout)
 	case "version":
 		fmt.Println(buildinfo.DisplayLine())
 		return nil
@@ -340,6 +350,10 @@ func usageText() string {
 	var b strings.Builder
 	b.WriteString("Usage: rancher-runway <command> [flags]\n\n")
 	b.WriteString("Commands:\n")
+	fmt.Fprintln(&b, "  mcp                  Start the local MCP server on standard I/O")
+	fmt.Fprintln(&b, "  mcp config           Print a reusable workspace connection for a local AI client")
+	fmt.Fprintln(&b, "  agent                Run one MCP tool and print JSON (agent discover)")
+	fmt.Fprintf(&b, "  %-20s %s\n", "capabilities", "List workspaces and supported assistant actions offline")
 	for _, name := range []string{"status", "setup", "wait-ready", "panel", "cleanup", "provision-downstream", "delete-downstream", "upgrade"} {
 		if name == "status" {
 			fmt.Fprintf(&b, "  %-20s %s\n", name, "Show local preflight, run, and workspace status")
@@ -351,6 +365,6 @@ func usageText() string {
 	b.WriteString("\nFlags:\n")
 	b.WriteString("  -repo string      repository root; defaults to RANCHER_RUNWAY_REPO or HA_RANCHER_REPO or walking up from cwd\n")
 	b.WriteString("  -timeout string   go test timeout for the selected lifecycle command\n")
-	b.WriteString("  -json             print JSON for status\n")
+	b.WriteString("  -json             print JSON for capabilities or status\n")
 	return b.String()
 }

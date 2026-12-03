@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 
-const source = readFileSync(new URL('../../static/interactive_setup.js', import.meta.url), 'utf8');
+const source = readFileSync(new URL('../../static/setup/rancher_versions.js', import.meta.url), 'utf8');
 const launcher = source.slice(source.indexOf('const openBuildPicker ='), source.indexOf('const renderRows ='))
   .replace('import(setupEndpoint(`/static/setup_build_picker.js?${params}`))', 'loadPicker()');
 
@@ -54,6 +54,7 @@ test('a pending choice cannot apply after setup becomes locked or deployment cha
     (ui, button) => { button.disabled = true; },
     ui => { ui.deploymentType = 'linode-docker-cattle'; },
     ui => { ui.setupRootEl.dataset.phase = 'resolving'; },
+    ui => { ui.setupRootEl.dataset.buildRevision = '1'; },
   ]) {
     const { ui, button } = setup(async () => { change(ui, button); return 'example/image:tag'; });
     await ui.openBuildPicker(0, button);

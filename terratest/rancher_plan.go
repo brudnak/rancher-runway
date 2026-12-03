@@ -163,9 +163,15 @@ func resolveAutoRancherPlans(totalHAs int) ([]*RancherResolvedPlan, error) {
 	preferredImageResolutions := make([]*preferredRancherImageResolution, len(requestedVersions))
 	repoAliases := map[string]bool{}
 	for planIndex, requestedVersion := range requestedVersions {
-		_, isCustomImage, err := parseCustomRancherImageRequest(requestedVersion)
+		customImage, isCustomImage, err := parseCustomRancherImageRequest(requestedVersion)
 		if err != nil {
 			return nil, err
+		}
+		if strings.Contains(customImage.tag, "@") {
+			agent, err := imagelookup.ParseTaggedInstallImage(agentImageOverrides[planIndex])
+			if err != nil || agent.Digest == "" {
+				return nil, fmt.Errorf("Rancher %d requires an explicit agent image with its own sha256 digest when the server image is pinned", planIndex+1)
+			}
 		}
 		buildType, _, err := classifyRancherVersionOrImage(requestedVersion)
 		if err != nil {

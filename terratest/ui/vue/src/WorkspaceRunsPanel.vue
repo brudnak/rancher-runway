@@ -213,13 +213,12 @@
 
 <script setup>
 import { computed, defineComponent, h } from "vue";
+import { selectedClusterWorkspaceId } from "./cluster-workspace-store.mjs";
 import {
   state,
   bootPending,
   canStartSetup,
   refreshStatus,
-  activeClusterRunKey,
-  activeClusterHAKey,
   selectedCleanupRunId,
   setActivePanelTab,
   setActiveDestroyTab,
@@ -531,8 +530,10 @@ const handleRunAction = (runOrId, action) => {
   if (action === 'open-setup') {
     setActivePanelTab('setup');
   } else if (action === 'view-clusters') {
-    activeClusterRunKey.value = runId;
-    activeClusterHAKey.value = '';
+    const runClusters = clusters.value.filter(cluster => sameRunKey(cluster.runId, runId));
+    const target = runClusters.find(cluster => cluster.type !== 'downstream') || runClusters[0];
+    if (!target) return;
+    selectedClusterWorkspaceId.value = target.id;
     setActivePanelTab('clusters');
   } else if (action === 'check-readiness') {
     runReadiness(runId);

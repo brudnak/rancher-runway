@@ -106,11 +106,15 @@ func validateResolvedRancherImages(rancherImage, rancherImageTag, agentImage str
 	}
 
 	for _, image := range images {
-		registry, repository, tag, err := imagelookup.ParseRegistryImage(image)
+		ref, err := imagelookup.ParseTaggedInstallImage(image)
 		if err != nil {
 			return err
 		}
-		found, err := registryImageTagExists(registry, repository, tag)
+		selector := ref.Tag
+		if ref.Digest != "" {
+			selector = ref.Digest
+		}
+		found, err := registryImageTagExists(ref.Registry, ref.Repository, selector)
 		if err != nil {
 			return fmt.Errorf("%s: %w", image, err)
 		}

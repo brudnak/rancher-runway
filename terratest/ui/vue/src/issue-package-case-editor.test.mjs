@@ -31,6 +31,32 @@ test('the writer round-trips multiline actions and expectations, including liter
   assert.deepEqual(parseCaseSteps(formatCaseSteps(source)), source);
 });
 
+test('pasting an indented issue checklist keeps its actions and step-level checks', () => {
+  const text = [
+    '',
+    '    - [ ] Open the cluster',
+    '       Expected: The dashboard loads',
+    '    • Select the project',
+    '    [x] Run the check',
+    '       Save the output',
+    '    2.16.0 still appears in the list',
+  ].join('\r\n');
+  assert.deepEqual(parseCaseSteps(text), [
+    {instruction:'Open the cluster', expected:'The dashboard loads'},
+    {instruction:'Select the project', expected:''},
+    {instruction:'Run the check\nSave the output', expected:''},
+    {instruction:'2.16.0 still appears in the list', expected:''},
+  ]);
+  const existing = [{instruction:'[x] is a literal value\n- [ ] nested example', expected:''}];
+  assert.deepEqual(parseCaseSteps(formatCaseSteps(existing)), existing);
+});
+
+test('an indented first action survives a paste followed by left-aligned steps', () => {
+  assert.deepEqual(parseCaseSteps('    • Inspect the server\nVerify the agent'), [
+    {instruction:'Inspect the server', expected:''}, {instruction:'Verify the agent', expected:''},
+  ]);
+});
+
 test('writing an inserted or renamed step preserves the identities and checks of existing steps', () => {
   const source = [{id:'a', instruction:'Open Rancher', expected:'The dashboard loads'}, {id:'b', instruction:'Open the project', expected:'The project loads'}];
   const result = reconcileCaseSteps(source, '1. Sign in\n2. Open Rancher\n   Expected: The dashboard loads\n3. Open the assigned project\n   Expected: The project loads', () => 'new');

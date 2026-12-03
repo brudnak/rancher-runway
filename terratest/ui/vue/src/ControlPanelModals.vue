@@ -129,7 +129,7 @@
               Download visible logs
             </button>
             <button
-              v-if="!stopStreamBtnHidden"
+              v-if="['tail', 'live', 'steveLog', 'steveLive'].includes(logs.mode)"
               type="button"
               @click="stopStream()"
               class="rounded-lg border border-zinc-200 bg-white px-3.5 py-2 text-sm font-semibold text-zinc-700 hover:bg-zinc-50 dark:border-white/10 dark:bg-white/[0.06] dark:text-zinc-200 dark:hover:bg-white/[0.1]"
@@ -538,11 +538,6 @@ const stopStreamBtnLabel = computed(() => {
     error: "Resume live",
   };
   return states[logs.liveState] || "Live disabled";
-});
-
-const stopStreamBtnHidden = computed(() => {
-  const operationContext = ["setup", "linodeSetup", "readiness", "downstream", "cleanup", "linodeCleanup", "cleanupBatch"].includes(logs.mode);
-  return operationContext || logs.liveState.startsWith("cleanup") || logs.liveState.startsWith("setup") || logs.liveState.startsWith("readiness") || logs.liveState.startsWith("downstream") || logs.liveState.startsWith("linode");
 });
 
 const logEntries = computed(() => {

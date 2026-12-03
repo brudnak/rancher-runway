@@ -36,9 +36,9 @@ function fixture(t, docker = false) {
     reply: data => resolve(Response.json(data)), fail: text => resolve(new Response(text, { status: 502 })),
   }));
   t.after(() => Object.assign(globalThis, previous));
-  const open = () => pickRancherBuild(dialog, {
+  const open = (version = '') => pickRancherBuild(dialog, {
     endpoint: '/setup-editor/api/rancher-builds', token: t.name, docker,
-    label: 'Rancher 1', version: '', escapeHtml: value => String(value).replaceAll('<', '&lt;'),
+    label: 'Rancher 1', version, escapeHtml: value => String(value).replaceAll('<', '&lt;'),
   });
   return { dialog, get, open, requests, Event };
 }
@@ -141,6 +141,7 @@ test('paging keeps focus and line history stays usable after a verification fail
 test('exact image verification supports moving tags and enforces Docker compatibility', async t => {
   const { dialog, get, open, requests, Event } = fixture(t, true);
   const picked = open();
+  assert.match(get('[data-direct-image]').placeholder, /\/rancher\/rancher:/);
   requests[0].reply(page([]));
   await tick();
   get('[data-direct]').open = true;
@@ -209,6 +210,60 @@ test('returning to a verified head reuses it and refresh checks the open line ag
   requests[7].reply(page([]));
   await tick();
   assert.match(get('[data-history-status]').textContent, /No other builds/);
+  dialog.close();
+  assert.equal(await picked, '');
+});
+
+test('refresh rechecks the build being reviewed, even if the release head changed', async t => {
+  const { get, open, requests } = fixture(t);
+  const picked = open(older.reference);
+  requests[0].reply(page([head]));
+  await tick();
+  get('.setup-build-toggle').click();
+  requests[1].reply(page([older]));
+  requests[2].reply(head);
+  await tick();
+  get('[data-history-list] button').click();
+  const firstVerification = requests[3];
+  get('[data-refresh]').click();
+  const newHead = build('2.17', 'eeeeeee', '19');
+  requests[4].reply(page([newHead]));
+  await tick();
+  assert.equal(firstVerification.signal.aborted, true);
+  firstVerification.reply(older);
+  requests[5].reply(page([head, older]));
+  await tick();
+  assert.equal(get('[data-use]').disabled, true);
+  assert.equal(requests[6].q.get('report'), older.reportPath);
+  requests[6].reply(older);
+  await tick();
+  assert.equal(get('[data-reference]').textContent, older.reference);
+  assert.match(get('[data-target]').textContent, new RegExp(older.version));
+  assert.match(get('[data-detail-status]').textContent, /Matches the version field/);
+  assert.match(get('[data-history-list] [aria-current]').textContent, /ccccccc/);
+  get('[data-use]').click();
+  assert.equal(await picked, older.reference);
+});
+
+test('changing the date window clears the previous review before another build can be used', async t => {
+  const { dialog, get, open, requests, Event } = fixture(t);
+  const picked = open();
+  requests[0].reply(page([head]));
+  await tick();
+  get('.setup-build-toggle').click();
+  requests[1].reply(page([older]));
+  requests[2].reply(head);
+  await tick();
+  get('[data-history-list] button').click();
+  get('[data-age]').value = '7';
+  get('[data-age]').dispatchEvent(new Event('change'));
+  assert.equal(requests[3].signal.aborted, true);
+  requests[3].reply(older);
+  requests[4].reply(page([head]));
+  await tick();
+  assert.equal(Boolean(get('[data-use]')), false);
+  assert.equal(get('.setup-build-toggle').getAttribute('aria-expanded'), 'false');
+  assert.equal(requests.length, 5);
   dialog.close();
   assert.equal(await picked, '');
 });

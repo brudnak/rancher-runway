@@ -15,18 +15,20 @@ import (
 
 	"github.com/brudnak/ha-rancher-rke2/internal/buildinfo"
 	"github.com/brudnak/ha-rancher-rke2/internal/localtools"
+	"github.com/brudnak/ha-rancher-rke2/internal/runwayagent"
 	harancher "github.com/brudnak/ha-rancher-rke2/terratest"
 	wailsruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
 type App struct {
-	ctx      context.Context
-	mu       sync.Mutex
-	server   *harancher.ControlPanelServer
-	handler  http.Handler
-	url      string
-	err      string
-	repoRoot string
+	ctx         context.Context
+	mu          sync.Mutex
+	server      *harancher.ControlPanelServer
+	releaseHost func()
+	handler     http.Handler
+	url         string
+	err         string
+	repoRoot    string
 }
 
 type DesktopPanelStatus struct {
@@ -56,7 +58,12 @@ func (a *App) shutdown(ctx context.Context) {
 	a.mu.Lock()
 	server := a.server
 	a.server = nil
+	release := a.releaseHost
+	a.releaseHost = nil
 	a.mu.Unlock()
+	if release != nil {
+		defer release()
+	}
 
 	if server == nil || server.Reused() {
 		return
@@ -219,6 +226,17 @@ func (a *App) panelHandler() (http.Handler, error) {
 		return nil, err
 	}
 
+	if runwayagent.LocalHostSupported() {
+		handler, server, release, err := runwayagent.DesktopHandler(repoRoot)
+		if err != nil {
+			return nil, err
+		}
+		a.handler = handler
+		a.server = server
+		a.releaseHost = release
+		a.repoRoot = repoRoot
+		return handler, nil
+	}
 	server, handler, err := harancher.StartHAControlPanelHandler(repoRoot)
 	if err != nil {
 		a.err = err.Error()

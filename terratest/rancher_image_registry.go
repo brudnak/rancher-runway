@@ -140,11 +140,15 @@ func inspectPreferredRancherServer(ctx context.Context, registry, tag string, ti
 
 func inspectExplicitRancherImagePair(serverRepository, tag, agentReference string) (*preferredRancherImageResolution, error) {
 	serverReference := strings.TrimSpace(serverRepository) + ":" + strings.TrimSpace(tag)
-	registry, _, _, err := imagelookup.ParseRegistryImage(serverReference)
+	server, err := imagelookup.ParseTaggedInstallImage(serverReference)
 	if err != nil {
 		return nil, err
 	}
 
+	agent, err := imagelookup.ParseTaggedInstallImage(agentReference)
+	if err != nil {
+		return nil, err
+	}
 	serverCtx, serverCancel := context.WithTimeout(context.Background(), rancherResolverHTTPTimeout)
 	serverProvenance, serverFound, serverErr := inspectPreferredRancherImage(serverCtx, serverReference)
 	serverCancel()
@@ -164,13 +168,19 @@ func inspectExplicitRancherImagePair(serverRepository, tag, agentReference strin
 	if !agentFound {
 		return nil, fmt.Errorf("exact Rancher agent image %s was not found", agentReference)
 	}
-	if err := validateExactHeadImagePair(tag, serverProvenance, agentProvenance); err != nil {
+	if server.Digest != "" && server.Digest != serverProvenance.Digest {
+		return nil, fmt.Errorf("Rancher server manifest does not match the selected digest %s", server.Digest)
+	}
+	if agent.Digest != "" && agent.Digest != agentProvenance.Digest {
+		return nil, fmt.Errorf("Rancher agent manifest does not match the selected digest %s", agent.Digest)
+	}
+	if err := validateExactHeadImagePair(server.Tag, serverProvenance, agentProvenance); err != nil {
 		return nil, err
 	}
 
 	return &preferredRancherImageResolution{
-		Registry:          registry,
-		RegistryLabel:     imagelookup.PreferredRegistryLabel(registry),
+		Registry:          server.Registry,
+		RegistryLabel:     imagelookup.PreferredRegistryLabel(server.Registry),
 		RancherImage:      strings.TrimSpace(serverRepository),
 		RancherImageTag:   strings.TrimSpace(tag),
 		AgentImage:        strings.TrimSpace(agentReference),

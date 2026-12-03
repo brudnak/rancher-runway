@@ -8,13 +8,14 @@ import RancherTokenGenerator from './RancherTokenGenerator.vue';
 import {rancherTestHost} from './rancher-connection.mjs';
 import ConfigLibrary from './TestLabConfigs.vue';
 import Reference from './TestLabReference.vue';
+import {useTestRunHistory} from './test-lab-history.mjs';
 import {testExplorer,filterTestExplorer} from './test-lab-folders.mjs';
 import {resolveReadme} from './test-lab-docs.mjs';
 import Preflight from './TestLabPreflight.vue';
 import Icon from './HelmLabIcon.vue';
 import Confirm from './LocalLabConfirm.vue';
 import {CONFIRMATION_TEXT,isConfirmed} from './confirmation.mjs';
-import { apiFetch } from './store.js';
+import { apiFetch, setActivePanelTab } from './store.js';
 import ClusterIdentity from './ClusterIdentity.vue';
 import ClusterAssignment from './ClusterAssignment.vue';
 import LabRecordName from './LabRecordName.vue';
@@ -23,21 +24,42 @@ import {matchingCluster,groupClusterRecords} from './cluster-workspace.mjs';
 import { emptyTestDraft, filterTests, testGroups, toggleTestSelection, selectTestSuites, testDuration, testRunSummary, testRepoURL } from './test-lab.mjs';
 import { writeTextToClipboard } from './clipboard.js';
 import {openIssuePackage} from './issue-packages-store.mjs';
+import GitHubWorkflows from './TestLabGitHubWorkflows.vue';
+import { normalizeRepositoryInput } from './test-lab-repo-input.mjs';
 const props=defineProps({active:{type:Boolean,default:true}});
 useClusterWorkspaces();
 let stopDataListener;
-const historyCluster=ref('');
 const library=ref({catalog:{entries:[]},plans:[],runs:[],github:{}}), loaded=ref(false),catalogBusy=ref(false),catalogError=ref(''),keychain=ref(false);
 const packageRunContext=ref(null);
+const fromPackageArchive=ref(false);
 let pendingPackageAutomation=null;
 const error=ref(''),notice=ref(''),pending=ref(''),view=ref('build'),step=ref(1),query=ref(''),category=ref(''),expanded=ref(new Set()),draft=reactive(emptyTestDraft());
 const connectionBusy=ref(false),authMode=ref('password');
 const folderQuery=ref(''),folderExpanded=ref(new Set()),explorerKind=ref('all'),selectedFile=ref(''),explorerSearch=ref(null),referenceOpen=ref(false),referenceRequest=ref(0);
-const config=ref('rancher:\n  host: ""\n  adminToken: ""\n  clusterName: local\n  cleanup: true\n  insecure: false\n'),advanced=ref(false),showToken=ref(false),remember=ref(false),review=ref(null),confirmation=ref(''),selectedRun=ref(''),log=ref(''),issuesOnly=ref(false),wrap=ref(true),paused=ref(false),dialog=ref(null),sourceRef=ref(null);
-const clientID=ref(''),appSlug=ref(''),device=ref(null),repositories=ref([]),repository=ref(''),repoName=ref('rancher-runway-tests'),deleteGuide=ref(false);
+const config=ref('rancher:\n  host: ""\n  adminToken: ""\n  clusterName: local\n  cleanup: true\n  insecure: false\n'),advanced=ref(false),showToken=ref(false),remember=ref(false),review=ref(null),confirmation=ref(''),issuesOnly=ref(false),wrap=ref(true),dialog=ref(null),sourceRef=ref(null);
+const clientID=ref(''),appSlug=ref(''),device=ref(null),repositories=ref(null),repository=ref(''),repoName=ref('rancher-runway-tests'),deleteGuide=ref(false);
+const accountCheckFailed=ref(false);
+const repositorySlug=computed(()=>normalizeRepositoryInput(repository.value));
 let timer,deviceTimer,disposed=false,refreshing=false,loadPlanIntent=null,referenceTrigger;
 const controllers=new Set();
 const catalog=computed(()=>library.value.catalog||{entries:[]}),github=computed(()=>library.value.github||{}),entries=computed(()=>catalog.value.entries||[]);
+const accountConnected=computed(()=>Boolean(github.value.login&&github.value.connected&&!accountCheckFailed.value&&!device.value));
+const repositoryConnected=computed(()=>accountConnected.value&&pending.value!=='github-status'&&github.value.repository&&github.value.repositoryStatus==='Connected');
+const accountStatus=computed(()=>{
+ if(device.value)return 'Waiting for GitHub authorization';
+ if(pending.value==='github-status')return 'Verifying GitHub access…';
+ if(accountConnected.value)return 'Account connected';
+ return github.value.login?'Account needs verification':'Account disconnected';
+});
+function clearRepositoryChoices(){
+ repositories.value=null;
+ repository.value='';
+ deleteGuide.value=false;
+ if(dialog.value?.action.startsWith('github-'))dialog.value=null;
+}
+watch(()=>github.value.login,()=>{clearRepositoryChoices();accountCheckFailed.value=false;});
+watch(accountConnected,connected=>{if(!connected)clearRepositoryChoices();});
+watch(()=>github.value.repository,()=>{deleteGuide.value=false;});
 const explorer=computed(()=>testExplorer(entries.value,documents.value));
 const visibleFiles=computed(()=>filterTestExplorer(explorer.value,folderQuery.value,folderExpanded.value,explorerKind.value));
 function toggleFolder(path){const next=new Set(folderExpanded.value);next.has(path)?next.delete(path):next.add(path);folderExpanded.value=next;}
@@ -50,12 +72,15 @@ const filtered=computed(()=>filterTests(entries.value,query.value,category.value
 const allGroups=computed(()=>new Map(testGroups(entries.value).map(group=>[group.id,group])));
 const groups=computed(()=>testGroups(filtered.value).map(group=>({...group,entry:group.entry||allGroups.value.get(group.id)?.entry,totalTests:allGroups.value.get(group.id)?.tests.length||0})));
 const selectionCount=computed(()=>draft.selection.length);
-const runGroups=computed(()=>groupClusterRecords(library.value.runs.filter(r=>!historyCluster.value||r.clusterId===historyCluster.value),clusterWorkspaces.value));
-const planGroups=computed(()=>groupClusterRecords(library.value.plans.filter(p=>!historyCluster.value||p.clusterId===historyCluster.value),clusterWorkspaces.value));
-const historyClusters=computed(()=>clusterWorkspaces.value.filter(c=>library.value.runs.some(r=>r.clusterId===c.id)||library.value.plans.some(p=>p.clusterId===c.id)));
+const {historyCluster,historyClusters,selectedRun,paused,log,run,runGroups,
+  syncSelection,refreshLog,filterHistory,openRun}=useTestRunHistory(
+    computed(()=>library.value.runs),clusterWorkspaces,
+    id=>request('logs',{id}),e=>{if(!disposed)error.value=e.message;}
+  );
+const planGroups=computed(()=>groupClusterRecords(library.value.plans,clusterWorkspaces.value));
 const draftClusterId=computed(()=>draft.clusterId||matchingCluster(clusterWorkspaces.value,rancher.value.host)?.id||'');
 const activeRun=computed(()=>library.value.runs.find(r=>r.status==='running'));
-const run=computed(()=>library.value.runs.find(r=>r.id===selectedRun.value)),summary=computed(()=>testRunSummary(run.value?.results));
+const summary=computed(()=>testRunSummary(run.value?.results));
 const shownResults=computed(()=>(run.value?.results||[]).filter(r=>!issuesOnly.value||r.status==='fail'));
 const configObject=computed(()=>{const result=inspectConfig(config.value);return result.valid?result.value:null;});
 const documents=ref([]),docsSHA=ref(''),docsBusy=ref(false),docsError=ref(''),docPath=ref('');
@@ -81,14 +106,25 @@ watch(()=>rancher.value.host,(host,previous)=>{if(rancherTestHost(host)!==ranche
 const date=value=>value?new Date(value).toLocaleString():'';
 const short=value=>value?.slice(0,9)||'Not loaded';
 const human=value=>String(value||'').replace(/^Test/,'').replace(/([A-Z]+)([A-Z][a-z])/g,'$1 $2').replace(/([a-z0-9])([A-Z])/g,'$1 $2');
-async function request(action='',data={}){const controller=new AbortController();controllers.add(controller);const timeout=setTimeout(()=>controller.abort(),95000);try{const response=await apiFetch('/api/test-lab',action?{method:'POST',body:JSON.stringify({action,...data}),signal:controller.signal}:{signal:controller.signal});if(!response.ok)throw new Error(await response.text());return await response.json();}catch(e){if(e.name==='AbortError')throw new Error('The request timed out. Refresh status before retrying an action.');throw e;}finally{clearTimeout(timeout);controllers.delete(controller);}}
+async function request(action='',data={}){
+ const controller=new AbortController();controllers.add(controller);
+ const timeout=setTimeout(()=>controller.abort(),95000);
+ try{
+  const response=await apiFetch('/api/test-lab',action?{method:'POST',body:JSON.stringify({action,...data}),signal:controller.signal}:{signal:controller.signal});
+  if(!response.ok)throw new Error(await response.text());
+  return await response.json();
+ }catch(e){
+  if(action==='github-poll'&&(e instanceof TypeError||e.name==='AbortError'))return {retry:true};
+  if(e.name==='AbortError')throw new Error('The request timed out. Refresh status before retrying an action.');
+  throw e;
+ }finally{clearTimeout(timeout);controllers.delete(controller);}
+}
 async function refresh(){clearTimeout(timer);if(refreshing||disposed)return;refreshing=true;try{const state=await request();if(disposed)return;library.value=state.library;catalogBusy.value=state.catalogBusy;catalogError.value=state.catalogError;keychain.value=state.keychain;loaded.value=true;
  if(!draft.sha&&catalog.value.sha&&!catalogBusy.value){draft.sha=catalog.value.sha;draft.ref=catalog.value.ref;}
  if(pendingPackageAutomation&&catalog.value.sha===pendingPackageAutomation.source.sha){applyPackageAutomation(pendingPackageAutomation);pendingPackageAutomation=null;}
  if(loadPlanIntent&&catalog.value.sha===loadPlanIntent.sha){Object.assign(draft,loadPlanIntent);loadPlanIntent=null;}
- if(selectedRun.value&&!library.value.runs.some(r=>r.id===selectedRun.value)){selectedRun.value='';log.value='';}
- if(!selectedRun.value&&activeRun.value)selectedRun.value=activeRun.value.id;
- if(view.value==='activity'&&selectedRun.value&&!paused.value){const requestedRun=selectedRun.value;const value=await request('logs',{id:requestedRun});if(!disposed&&selectedRun.value===requestedRun&&!paused.value)log.value=value.text;}
+ syncSelection();
+ if(view.value==='activity')await refreshLog();
   await applyWorkspaceIntent();
  }catch(e){if(!disposed)error.value=e.message;}finally{refreshing=false;if(!disposed&&props.active)timer=setTimeout(refresh,catalogBusy.value||activeRun.value?2500:12000);}}
 async function action(name,data={},message=''){if(pending.value)return null;pending.value=name;error.value='';try{const result=await request(name,data);if(message)notice.value=message;await refresh();if(!['logs','load-plan','source-docs','source-file','preflight','review','github-status','github-repositories'].includes(name))notifyClusterDataChanged();return result;}catch(e){error.value=e.message;return null;}finally{pending.value='';}}
@@ -106,9 +142,18 @@ function useTarget({target}){
 }
 async function savePlan(){await action('save-plan',{...draft,config:config.value,remember:remember.value},'Plan saved. Credentials are stored only when Remember is selected.');}
 async function loadPlan(id){if(connectionBusy.value)return;const value=await action('load-plan',{id});if(!value)return;Object.assign(draft,value.plan);if(value.config)config.value=value.config;else{config.value=stringify({rancher:{host:value.plan.host,adminToken:'',clusterName:'local',cleanup:true,insecure:false}});}view.value='build';step.value=2;review.value=null;confirmation.value='';if(value.plan.sha!==catalog.value.sha){loadPlanIntent={...value.plan};await action('catalog',{ref:value.plan.sha});notice.value='Loading this plan’s pinned source revision.';}}
-async function startRun(){if(!canStartRun.value)return;const value=await action('run',{...draft,config:config.value,confirm:confirmation.value,packageLink:packageRunContext.value?.packageLink||null});if(value){selectedRun.value=value.id;view.value='activity';confirmation.value='';review.value=null;log.value='';await refresh();}}
-async function chooseRun(id){if(connectionBusy.value)return;selectedRun.value=id;view.value='activity';log.value='';paused.value=false;const value=await action('logs',{id});if(value&&selectedRun.value===id)log.value=value.text;}
-async function confirmDialog(){const d=dialog.value;if(!d||pending.value)return;if(d.action==='cancel'&&(activeRun.value?.id!==d.id||activeRun.value?.status!=='running')){dialog.value=null;error.value='The selected run is no longer active. Review Activity before stopping another run.';return;}const value=await action(d.action,{id:d.id,name:d.name,repository:d.repository,confirm:CONFIRMATION_TEXT});if(value){dialog.value=null;if(d.action==='delete-run'&&selectedRun.value===d.id){selectedRun.value='';log.value='';}if(d.action==='github-create'||d.action==='github-link')repository.value=value.full_name;}}
+async function startRun(){if(!canStartRun.value)return;const value=await action('run',{...draft,config:config.value,confirm:confirmation.value,packageLink:packageRunContext.value?.packageLink||null});if(value){view.value='activity';confirmation.value='';review.value=null;await openRun(value.id);}}
+async function chooseRun(id){if(connectionBusy.value)return;view.value='activity';await openRun(id);}
+async function confirmDialog(){
+ const d=dialog.value;
+ if(!d||pending.value)return;
+ if(d.action==='cancel'&&(activeRun.value?.id!==d.id||activeRun.value?.status!=='running')){dialog.value=null;error.value='The selected run is no longer active. Review Activity before stopping another run.';return;}
+ const value=await action(d.action,{id:d.id,name:d.name,repository:d.repository,confirm:CONFIRMATION_TEXT});
+ if(!value)return;
+ dialog.value=null;
+ if(d.action==='github-create'||d.action==='github-link')repository.value=value.full_name;
+ if(d.action==='github-create'&&value.linkWarning)error.value=value.linkWarning;
+}
 function confirmRemove(action,id){const record=(action==='delete-plan'?library.value.plans:library.value.runs).find(item=>item.id===id);const target=record?.name||id;dialog.value={action,id,title:action==='delete-plan'?'Delete saved plan?':'Delete local result?',message:action==='delete-plan'?`Remove “${target}” (${id}) and its saved Keychain configuration. Existing test results and Rancher resources stay in place.`:`Remove “${target}” (${id}) and its local activity log. This does not clean up resources in Rancher.`,buttonLabel:'Delete locally'};}
 async function assignRecord(scope,id,clusterId){await action('assign-cluster',{scope,id,clusterId},'Linked to this cluster’s history.');}
 function applyPackageAutomation(value){
@@ -119,30 +164,90 @@ function applyPackageAutomation(value){
 }
 function detachPackageAutomation(){packageRunContext.value=null;pendingPackageAutomation=null;review.value=null;confirmation.value='';notice.value='Run detached from the package. This run will stay in Test Lab.';}
 async function applyWorkspaceIntent(){
- if(!props.active||!loaded.value||connectionBusy.value||pending.value)return;
- const intent=testWorkspaceIntent.value;if(!intent)return;testWorkspaceIntent.value=null;
+ const intent=testWorkspaceIntent.value;
+ if(!props.active||!intent||connectionBusy.value||pending.value)return;
+ if(intent.view==='github'){
+   testWorkspaceIntent.value=null;
+   fromPackageArchive.value=intent.returnTo==='package-archive';
+   view.value='github';
+   return;
+ }
+ if(!loaded.value)return;
+ testWorkspaceIntent.value=null;
  if(intent.packageAutomation){const value=intent.packageAutomation;packageRunContext.value=value;if(catalog.value.sha!==value.source.sha){pendingPackageAutomation=value;view.value='build';step.value=1;await action('catalog',{ref:value.source.sha});notice.value='Loading the case’s pinned test source. Its target and selections will load when discovery finishes.';}else applyPackageAutomation(value);return;}
- if(intent.view==='github'){view.value='github';return;}
- if(intent.runId){if(!library.value.runs.some(r=>r.id===intent.runId)){error.value='This test result has been removed.';return;}historyCluster.value='';selectedRun.value=intent.runId;view.value='activity';paused.value=false;const result=await request('logs',{id:intent.runId});if(selectedRun.value===intent.runId&&!disposed)log.value=result.text||'';}
+ if(intent.runId){if(!library.value.runs.some(r=>r.id===intent.runId)){error.value='This test result has been removed.';return;}await chooseRun(intent.runId);}
  else if(intent.planId){await loadPlan(intent.planId);}
  else if(intent.clusterId){await refreshClusterWorkspaces();const cluster=clusterWorkspaces.value.find(c=>c.id===intent.clusterId);if(!cluster?.url){error.value='This cluster has no Rancher URL. Enter a target in Set the target.';return;}useTarget({target:{...cluster,name:clusterDisplayName(cluster.id)}});draft.clusterId=cluster.id;view.value='build';step.value=2;notice.value=`Preparing tests for ${clusterDisplayName(cluster.id)}. Choose tests and sign in before reviewing the run.`;}
 }
-watch(testWorkspaceIntent,()=>applyWorkspaceIntent().catch(e=>{error.value=e.message;}));
+watch([testWorkspaceIntent,()=>props.active&&testWorkspaceIntent.value?.view==='github'],
+ ()=>applyWorkspaceIntent().catch(e=>{error.value=e.message;}),{immediate:true});
 watch([connectionBusy,pending],([busy,action])=>{if(!busy&&!action)nextTick(()=>applyWorkspaceIntent().catch(e=>{error.value=e.message;}));});
 async function copyReport(){if(!run.value)return;const r=run.value;await writeTextToClipboard(`# ${r.name}\n\nTarget: ${r.host}\nSource: rancher/tests@${r.sha}\nStatus: ${r.status}\nTags: ${r.tags}\n\n${r.results.map(t=>`${t.status.toUpperCase()} ${t.package} ${t.name} (${testDuration(t.elapsed)})`).join('\n')}\n\n${r.error||''}`);notice.value='Result summary copied.';}
-async function signIn(){const value=await action('github-start');if(value){device.value=value;scheduleDevice(value.interval);}}
-function scheduleDevice(seconds){clearTimeout(deviceTimer);deviceTimer=setTimeout(pollDevice,Math.max(seconds||5,5)*1000);}
-async function pollDevice(){if(disposed||!device.value)return;try{const value=await request('github-poll');if(value.pending)scheduleDevice(value.interval);else{device.value=null;notice.value='GitHub connected. Choose a private repository and grant App access.';await refresh();}}catch(e){error.value=e.message;device.value=null;}}
-async function loadRepositories(){const value=await action('github-repositories');if(value)repositories.value=value.repositories;}
+async function signIn(){const value=await action('github-start');if(value&&!disposed){device.value=value;scheduleDevice(value.interval);}}
+function scheduleDevice(seconds){
+ clearTimeout(deviceTimer);
+ device.value.interval=Math.max(seconds||5,5);
+ const remaining=Math.max(0,Date.parse(device.value.expiresAt)-Date.now());
+ deviceTimer=setTimeout(pollDevice,Math.min(device.value.interval*1000,remaining));
+}
+async function pollDevice(){
+ if(disposed||!device.value)return;
+ if(Date.now()>=Date.parse(device.value.expiresAt)){
+  device.value=null;error.value='GitHub sign-in expired. Start again to get a new code.';return;
+ }
+ try{
+  const value=await request('github-poll');
+  if(disposed)return;
+  if(value.retry){
+   const interval=device.value.interval;
+   scheduleDevice(Math.max(interval,Math.min(interval*2,60)));
+   return;
+  }
+  if(value.pending){scheduleDevice(value.interval);return;}
+  await refresh();
+  device.value=null;
+  accountCheckFailed.value=false;
+  notice.value='GitHub authorized.';
+  await verifyConnection();
+ }catch(e){if(!disposed){error.value=e.message;device.value=null;}}
+}
+async function verifyConnection(){
+ if(pending.value||device.value)return;
+ const value=await action('github-status');
+ if(disposed)return;
+ accountCheckFailed.value=!value;
+ if(value)library.value.github=value;
+}
+async function loadRepositories(){
+ if(!accountConnected.value||pending.value)return;
+ const login=github.value.login;
+ repositories.value=null;
+ const value=await action('github-repositories');
+ if(value&&accountConnected.value&&github.value.login===login)repositories.value=value.repositories||[];
+}
 function createRepository(){dialog.value={action:'github-create',name:repoName.value,title:'Create a private test repository',message:`GitHub will create the dedicated private repository “${github.value.login}/${repoName.value}” in your personal account. This can incur Actions usage when tests are run. You may need to grant the Runway App access after creation.`,buttonLabel:'Create private repository'};}
-function linkRepository(){dialog.value={action:'github-link',repository:repository.value,title:'Connect this private repository?',message:`Runway will remember “${repository.value}” as your test workspace. Connecting does not install workflows or run tests.`,buttonLabel:'Connect repository'};}
+function linkRepository(){
+ const slug=repositorySlug.value;
+ if(!slug)return;
+ dialog.value={action:'github-link',repository:slug,title:'Connect this private repository?',message:`Runway will remember “${slug}” as your test workspace. Connecting does not install workflows or run tests.`,buttonLabel:'Connect repository'};
+}
 function disconnect(){dialog.value={action:'github-disconnect',title:'Disconnect GitHub?',message:'Forget the saved local connection and its Keychain token. Your repository, workflows, and GitHub App authorization stay on GitHub. You can revoke the authorization in GitHub settings.',buttonLabel:'Disconnect'};}
 watch([config,()=>draft.selection,()=>draft.tags,()=>draft.timeout],()=>{review.value=null;confirmation.value='';});
 
 watch(()=>catalog.value.sha,()=>{documents.value=[];docsSHA.value='';docsError.value='';selectedFile.value='';loadDocs();});
 watch(activeDocPath,path=>{if(path)revealFile(path);});
-watch(()=>props.active,value=>{if(value)refresh();else clearTimeout(timer);});
-onMounted(async()=>{stopDataListener=listenClusterDataChanged(()=>{if(props.active&&!pending.value)refresh();});await refresh();if(github.value.login)await action('github-status');});onBeforeUnmount(()=>{stopDataListener?.();disposed=true;clearTimeout(timer);clearTimeout(deviceTimer);controllers.forEach(c=>c.abort());});
+watch(()=>props.active,value=>{
+ if(value)refresh();
+ else {
+   clearTimeout(timer);
+   if(testWorkspaceIntent.value?.returnTo==='package-archive')testWorkspaceIntent.value=null;
+ }
+});
+watch([view,()=>props.active,loaded],([tab,active,ready])=>{
+ if(tab!=='github'||!active)fromPackageArchive.value=false;
+ else if(ready&&github.value.login)verifyConnection();
+});
+onMounted(async()=>{stopDataListener=listenClusterDataChanged(()=>{if(props.active&&!pending.value)refresh();});await refresh();});onBeforeUnmount(()=>{stopDataListener?.();disposed=true;clearTimeout(timer);clearTimeout(deviceTimer);controllers.forEach(c=>c.abort());});
 </script>
 
 <template>
@@ -155,6 +260,10 @@ onMounted(async()=>{stopDataListener=listenClusterDataChanged(()=>{if(props.acti
  <div v-if="error" role="alert" class="test-message test-error"><Icon name="signal"/><span>{{ error }}</span><button aria-label="Dismiss error" @click="error=''">×</button></div>
  <div v-if="notice" role="status" class="test-message"><Icon name="check"/><span>{{ notice }}</span><button aria-label="Dismiss notice" @click="notice=''">×</button></div>
  <nav class="test-views" aria-label="Test Lab views"><button v-for="item in [{id:'build',label:'Build a run',icon:'sliders'},{id:'activity',label:'Activity & results',icon:'pulse'},{id:'configs',label:'Cattle-config library',icon:'folder'},{id:'saved',label:'Saved plans',icon:'bookmark'},{id:'github',label:'GitHub connection',icon:'branch'}]" :key="item.id" :disabled="connectionBusy" :class="{selected:view===item.id}" :aria-current="view===item.id?'page':undefined" @click="view=item.id;if(item.id==='activity')refresh()"><Icon :name="item.icon"/>{{ item.label }}<span v-if="item.id==='saved'&&library.plans.length" class="test-count">{{ library.plans.length }}</span></button></nav>
+ <div v-if="fromPackageArchive" class="test-inline-actions">
+  <button type="button" class="test-link" @click="setActivePanelTab('packages')"><Icon name="arrow-left"/>Back to private archive</button>
+  <span class="test-caption">Manage your account here. Choose the backup repository in the archive.</span>
+ </div>
  <div v-if="!loaded" class="test-empty" role="status">Opening your test workspace…</div>
  <template v-else-if="view==='build'">
   <div class="test-steps" aria-label="Run preparation"><button v-for="s in [{n:1,title:'Choose tests',detail:'A suite or a single question'},{n:2,title:'Set the target',detail:'Rancher & cattle-config.yml'},{n:3,title:'Review & run',detail:'Know exactly what will execute'}]" :key="s.n" :class="{selected:step===s.n}" :disabled="connectionBusy||(s.n===3&&!readyToReview)" @click="chooseStep(s.n)"><span>{{ String(s.n).padStart(2,'0') }}</span><div><strong>{{ s.title }}</strong><small>{{ s.detail }}</small></div><Icon name="arrow"/></button></div>
@@ -221,19 +330,49 @@ onMounted(async()=>{stopDataListener=listenClusterDataChanged(()=>{if(props.acti
  <div v-else-if="view==='activity'" class="test-stage">
   <div class="test-section-heading"><div><span class="test-eyebrow">THE EVIDENCE</span><h3>Every run tells a story.</h3><p>Live activity and saved results, with the exact source revision attached.</p></div><button v-if="activeRun" class="test-button test-danger" :disabled="!!pending" @click="dialog={action:'cancel',id:activeRun.id,title:'Stop the active local run?',message:`The process for “${activeRun.name}” (${activeRun.id}) will be interrupted. Suite cleanup may not finish; inspect the target for remaining resources.`,buttonLabel:'Stop tests'}"><Icon name="stop"/>Stop active run</button></div>
   <div v-if="!library.runs.length" class="test-empty"><Icon name="pulse"/><h4>Your first result is waiting to happen.</h4><p>Choose a test and a Rancher target to start building your evidence trail.</p><button class="test-button test-primary" @click="view='build'">Build a run</button></div>
-  <div v-else class="test-activity-grid"><aside class="test-history"><label v-if="historyClusters.length" class="test-history-filter">Cluster<select v-model="historyCluster" aria-label="Filter test history by cluster"><option value="">All clusters</option><option v-for="c in historyClusters" :key="c.id" :value="c.id">{{clusterDisplayName(c.id)}}</option></select></label><template v-for="group in runGroups" :key="group.id"><h5 class="test-history-group">{{group.name}} <span>{{group.records.length}}</span></h5><button v-for="r in group.records" :key="r.id" :class="{selected:r.id===selectedRun}" @click="chooseRun(r.id)"><span :class="'test-status status-'+r.status">{{ r.status }}</span><strong>{{ r.name }}</strong><small>{{ date(r.startedAt) }}</small><small>{{ short(r.sha) }}</small></button></template><p v-if="!runGroups.length" class="test-caption">No results for this cluster yet.</p></aside><div v-if="run" :key="run.id" class="test-run-detail"><div class="test-card-heading"><div><LabRecordName :name="run.name" :disabled="!!pending||run.status==='running'" label="Result name" @save="action('rename-run',{id:run.id,name:$event},'Result renamed.')"/><p>{{ run.stage }} · {{ run.host }}</p></div><button class="test-button" @click="copyReport">Copy summary</button></div><ClusterAssignment :cluster-id="run.clusterId" :host="run.host" :disabled="!!pending||run.status==='running'" @assign="assignRecord('run',run.id,$event)"/><div class="test-result-counts"><span><strong>{{ summary.passed }}</strong> passed</span><span><strong>{{ summary.failed }}</strong> failed</span><span><strong>{{ summary.skipped }}</strong> skipped</span><span v-if="summary.running"><strong>{{ summary.running }}</strong> running</span></div><div v-if="run.packageLink" class="test-message"><div><strong>{{run.packageEvidenceSaved?'Result preserved in its package':run.status==='running'?'Result will be copied to the package when finished':'Package evidence needs attention'}}</strong><p v-if="run.packageEvidenceError">{{run.packageEvidenceError}}. The original result remains here. Open Issue Packages to retry preservation.</p><button type="button" class="test-link" @click="openIssuePackage(run.packageLink.packageId,run.packageLink.sessionId)">Open package session</button></div></div><div v-if="run.error" class="test-message test-error">{{ run.error }}</div><div class="test-log-toolbar"><strong>Activity</strong><label class="test-check"><input v-model="wrap" type="checkbox"/>Wrap lines</label><label class="test-check"><input v-model="paused" type="checkbox"/>Pause view</label><button class="test-link" @click="refresh">Refresh</button></div><pre class="test-log" :class="{'test-wrap':wrap}" tabindex="0" aria-label="Test activity log">{{ log||'Waiting for output. The first run may need to download Go modules and compile the suite.' }}</pre><div class="test-log-toolbar"><strong>Test results</strong><label class="test-check"><input v-model="issuesOnly" type="checkbox"/>Failures only</label></div><div class="test-results"><div v-for="result in shownResults" :key="result.package+result.name"><span :class="'test-status status-'+result.status">{{ result.status }}</span><code>{{ result.name }}</code><small>{{ testDuration(result.elapsed) }}</small></div><p v-if="!shownResults.length" class="test-caption">{{ issuesOnly?'No failing test results recorded.':'Results appear as tests execute.' }}</p></div><p class="test-caption">Counts include suite and subtest events. Known configuration values are redacted; review logs before sharing. Canceling a test does not remove resources.</p><button v-if="run.status!=='running'" class="test-link test-danger" @click="confirmRemove('delete-run',run.id)">Delete this local result…</button></div><div v-else class="test-empty">Choose a run to inspect its results.</div></div>
+  <div v-else class="test-activity-grid"><aside class="test-history"><label v-if="historyClusters.length" class="test-history-filter">Cluster<select :value="historyCluster" aria-label="Filter test history by cluster" @change="filterHistory($event.target.value)"><option value="">All clusters</option><option v-for="c in historyClusters" :key="c.id" :value="c.id">{{clusterDisplayName(c.id)}}</option></select></label><template v-for="group in runGroups" :key="group.id"><h5 class="test-history-group">{{group.name}} <span>{{group.records.length}}</span></h5><button v-for="r in group.records" :key="r.id" :class="{selected:r.id===selectedRun}" @click="chooseRun(r.id)"><span :class="'test-status status-'+r.status">{{ r.status }}</span><strong>{{ r.name }}</strong><small>{{ date(r.startedAt) }}</small><small>{{ short(r.sha) }}</small></button></template><p v-if="!runGroups.length" class="test-caption">No results for this cluster yet.</p></aside><div v-if="run" :key="run.id" class="test-run-detail"><div class="test-card-heading"><div><LabRecordName :name="run.name" :disabled="!!pending||run.status==='running'" label="Result name" @save="action('rename-run',{id:run.id,name:$event},'Result renamed.')"/><p>{{ run.stage }} · {{ run.host }}</p></div><button class="test-button" @click="copyReport">Copy summary</button></div><ClusterAssignment :cluster-id="run.clusterId" :host="run.host" :disabled="!!pending||run.status==='running'" @assign="assignRecord('run',run.id,$event)"/><div class="test-result-counts"><span><strong>{{ summary.passed }}</strong> passed</span><span><strong>{{ summary.failed }}</strong> failed</span><span><strong>{{ summary.skipped }}</strong> skipped</span><span v-if="summary.running"><strong>{{ summary.running }}</strong> running</span></div><div v-if="run.packageLink" class="test-message"><div><strong>{{run.packageEvidenceSaved?'Result preserved in its package':run.status==='running'?'Result will be copied to the package when finished':'Package evidence needs attention'}}</strong><p v-if="run.packageEvidenceError">{{run.packageEvidenceError}}. The original result remains here. Open Issue Packages to retry preservation.</p><button type="button" class="test-link" @click="openIssuePackage(run.packageLink.packageId,run.packageLink.sessionId)">Open package session</button></div></div><div v-if="run.error" class="test-message test-error">{{ run.error }}</div><div class="test-log-toolbar"><strong>Activity</strong><label class="test-check"><input v-model="wrap" type="checkbox"/>Wrap lines</label><label class="test-check"><input v-model="paused" type="checkbox"/>Pause view</label><button class="test-link" @click="refresh">Refresh</button></div><pre class="test-log" :class="{'test-wrap':wrap}" tabindex="0" aria-label="Test activity log">{{ log||'Waiting for output. The first run may need to download Go modules and compile the suite.' }}</pre><div class="test-log-toolbar"><strong>Test results</strong><label class="test-check"><input v-model="issuesOnly" type="checkbox"/>Failures only</label></div><div class="test-results"><div v-for="result in shownResults" :key="result.package+result.name"><span :class="'test-status status-'+result.status">{{ result.status }}</span><code>{{ result.name }}</code><small>{{ testDuration(result.elapsed) }}</small></div><p v-if="!shownResults.length" class="test-caption">{{ issuesOnly?'No failing test results recorded.':'Results appear as tests execute.' }}</p></div><p class="test-caption">Counts include suite and subtest events. Known configuration values are redacted; review logs before sharing. Canceling a test does not remove resources.</p><button v-if="run.status!=='running'" class="test-link test-danger" @click="confirmRemove('delete-run',run.id)">Delete this local result…</button></div><div v-else class="test-empty">Choose a run to inspect its results.</div></div>
  </div>
  <div v-else-if="view==='saved'" class="test-stage"><div class="test-section-heading"><div><span class="test-eyebrow">READY TO REPEAT</span><h3>Good experiments deserve a second run.</h3><p>Saved test selections, pinned revisions, and optional Keychain configurations.</p></div><button class="test-button" @click="view='build';step=2">Save the current draft</button></div><div v-if="!library.plans.length" class="test-empty"><Icon name="folder"/><h4>A place for your go-to checks.</h4><p>Name a run in Set the target, then save it here for next time.</p></div><div v-for="group in planGroups" :key="group.id" class="test-saved-cluster-group"><h4 class="test-history-group">{{group.name}} <span>{{group.records.length}} saved plans</span></h4><div class="test-plan-grid"><article v-for="plan in group.records" :key="plan.id" class="test-form-card"><span class="test-eyebrow">{{ plan.hasConfig?'CONFIGURATION IN KEYCHAIN':'TEST PLAN' }}</span><LabRecordName :name="plan.name" :disabled="!!pending" label="Plan name" @save="action('rename-plan',{id:plan.id,name:$event},'Plan renamed.')"/><p>{{ plan.host }}</p><ClusterAssignment :cluster-id="plan.clusterId" :host="plan.host" :disabled="!!pending" @assign="assignRecord('plan',plan.id,$event)"/><div class="test-plan-meta"><span>{{ plan.selection.length }} selections</span><code>{{ short(plan.sha) }}</code></div><small>{{ date(plan.savedAt) }}</small><div class="test-plan-actions"><button class="test-button test-primary" :disabled="!!pending" @click="loadPlan(plan.id)">Use this plan <Icon name="arrow"/></button><button class="test-icon-button" :aria-label="'Delete plan '+plan.name" @click="confirmRemove('delete-plan',plan.id)"><Icon name="trash"/></button></div></article></div></div></div>
  <div v-else-if="view==='github'" class="test-stage">
-  <div class="test-section-heading"><div><span class="test-eyebrow">YOUR TESTS. YOUR WORKSPACE.</span><h3>A home for tests on GitHub.</h3><p>Authorize Runway, then choose a private repository you own. Keep control of the connection.</p></div><span class="test-badge">{{ github.connected?'Connected':github.login?'Reconnect needed':'Not connected' }}</span></div>
-  <div class="test-github-grid"><div class="test-form-card"><span class="test-step-number">01</span><h4>Connect your account</h4><p>Sign in through GitHub. Runway stores its user token in macOS Keychain and refreshes it when needed.</p>
-   <div v-if="!github.clientId" class="test-note"><div><strong>One-time integration registration needed.</strong><p>The Runway maintainer must register a GitHub App and enable device flow. Users can then authorize that same integration.</p><a href="https://github.com/settings/apps/new" target="_blank" rel="noreferrer">Open GitHub App registration ↗</a></div></div>
-   <details v-if="!github.login" class="test-advanced"><summary>Integration configuration</summary><label>Registered App client ID<input v-model="clientID" :placeholder="github.clientId||'Iv1.…'"/></label><label>App slug<input v-model="appSlug" :placeholder="github.slug||'rancher-runway'"/></label><button class="test-button" :disabled="!!pending||!clientID||!appSlug" @click="action('github-config',{clientId:clientID,slug:appSlug},'Integration configured. You can now authorize it.')">Save integration</button><p class="test-caption">Client ID is public. A client secret or private key must never be bundled with the desktop app. See docs/test-lab.md for registration permissions.</p></details>
-   <div v-if="device" class="test-device"><p>Enter this code on GitHub:</p><strong>{{ device.userCode }}</strong><a :href="device.url" target="_blank" rel="noreferrer" class="test-button test-primary">Authorize on GitHub ↗</a><small>Waiting for authorization. Expires {{ date(device.expiresAt) }}.</small></div>
-   <template v-else><p v-if="github.login" class="test-connected"><Icon name="check"/>{{ github.login }}</p><button class="test-button test-primary" :disabled="!!pending||!github.clientId||!keychain" @click="signIn">{{ github.login?'Reconnect GitHub':'Connect GitHub' }} <Icon name="arrow"/></button><button v-if="github.login" class="test-link" :disabled="!!pending" @click="action('github-status')">Verify connection</button></template>
-  </div><div class="test-form-card"><span class="test-step-number">02</span><h4>Choose your test repository</h4><p>A dedicated private repository keeps test workflows and results organized under your account.</p><template v-if="github.login"><p v-if="github.repository"><a :href="testRepoURL(github.repository)" target="_blank" rel="noreferrer"><strong>{{ github.repository }} ↗</strong></a><br/><small>{{ github.repositoryStatus }}</small></p><label>New private repository name<input v-model="repoName" maxlength="100"/></label><button class="test-button" :disabled="!!pending||!github.connected" @click="createRepository">Create private repository…</button><div class="test-divider">or connect an existing private repository</div><label>Owner / repository<input v-model="repository" placeholder="your-account/rancher-runway-tests"/></label><div class="test-inline-actions"><button class="test-button" :disabled="!!pending||!repository" @click="linkRepository">Connect repository…</button><button class="test-link" :disabled="!!pending" @click="loadRepositories">Browse available</button></div><div v-if="repositories.length" class="test-repo-list"><button v-for="repo in repositories" :key="repo.full_name" @click="repository=repo.full_name">{{ repo.full_name }}</button></div><a v-if="github.slug" :href="`https://github.com/apps/${encodeURIComponent(github.slug)}/installations/new`" target="_blank" rel="noreferrer" class="test-install-link">Grant the App access to your repository ↗</a><p class="test-caption">Creating or authorizing an account does not automatically grant the App access to every repository. Organization policy may require an owner’s approval.</p></template><p v-else class="test-caption">Connect your GitHub account to choose a repository.</p></div></div>
-  <div class="test-note"><Icon name="globe"/><div><strong>Cloud execution is the next connection step.</strong><p>This first version connects your account and repository. Workflow installation and Actions execution are not enabled yet. Local execution is ready to use. A GitHub runner will need network access to your Rancher; it cannot reach your laptop’s localhost or private VPN by default.</p></div></div>
-  <div v-if="github.login" class="test-connection-management"><div><h4>You stay in control.</h4><p>Disconnecting forgets local credentials. Repository deletion always happens manually on GitHub.</p></div><div class="test-inline-actions"><button v-if="github.repository" class="test-button" :disabled="!!pending" @click="action('github-unlink',{},'Repository disconnected. Files on GitHub are unchanged.')">Disconnect repository</button><button class="test-button" @click="disconnect">Disconnect GitHub…</button><button v-if="github.repository&&github.createdRepository" class="test-link test-danger" @click="deleteGuide=!deleteGuide">Delete repository on GitHub…</button></div></div>
+  <div class="test-section-heading"><div><h3>GitHub Actions</h3><p>Authorize Runway and choose a private repository to browse its workflows.</p></div><span class="test-badge" role="status">{{ accountStatus }}</span></div>
+  <div class="test-github-grid">
+   <div class="test-form-card">
+    <span class="test-step-number">01</span><h4>Connect your account</h4><p>Sign in through GitHub. Runway stores your authorization in macOS Keychain.</p>
+    <div v-if="!github.clientId" class="test-note"><div><strong>Register a GitHub App to get started.</strong><p>The Runway maintainer registers the App and enables device flow. Enter its public client ID and slug below.</p><a href="https://github.com/settings/apps/new" target="_blank" rel="noreferrer">Open GitHub App registration ↗</a></div></div>
+    <details v-if="!github.login&&!device" class="test-advanced"><summary>Integration configuration</summary><label>Registered App client ID<input v-model.trim="clientID" :placeholder="github.clientId||'Iv1.…'"/></label><label>App slug<input v-model.trim="appSlug" :placeholder="github.slug||'rancher-runway'"/></label><button class="test-button" :disabled="!!pending||!clientID||!appSlug" @click="action('github-config',{clientId:clientID,slug:appSlug},'Integration configured. You can now authorize it.')">Save integration</button><p class="test-caption">See docs/test-lab.md for registration permissions.</p></details>
+    <div v-if="device" class="test-device"><p>Enter this code on GitHub</p><strong>{{ device.userCode }}</strong><a :href="device.url" target="_blank" rel="noreferrer" class="test-button test-primary">Authorize on GitHub ↗</a><small>Waiting for authorization. Expires {{ date(device.expiresAt) }}.</small></div>
+    <template v-else>
+     <p v-if="github.login"><Icon v-if="accountConnected" name="check"/>{{ accountConnected?'Signed in as':'Saved account' }} <strong>{{ github.login }}</strong></p>
+     <button class="test-button test-primary" :disabled="!!pending||!github.clientId||!keychain" @click="signIn">{{ github.login?'Reconnect GitHub':'Connect GitHub' }} <Icon name="arrow"/></button>
+     <button v-if="github.login" class="test-link" :disabled="!!pending" @click="verifyConnection">{{ pending==='github-status'?'Verifying…':'Verify connection' }}</button>
+     <p v-if="!keychain" class="test-caption">GitHub sign-in requires macOS Keychain.</p>
+    </template>
+   </div>
+   <div class="test-form-card">
+    <span class="test-step-number">02</span><h4>Choose your test repository</h4>
+    <p v-if="github.repository">Saved repository <a :href="testRepoURL(github.repository)" target="_blank" rel="noreferrer"><strong>{{ github.repository }} ↗</strong></a><br/><small v-if="accountConnected">{{ github.repositoryStatus||'Verify repository access' }}</small></p>
+    <template v-if="accountConnected">
+     <p>A dedicated private repository keeps test workflows and results together.</p>
+     <label>New private repository name<input v-model.trim="repoName" maxlength="100"/></label>
+     <button class="test-button" :disabled="!!pending||!repoName" @click="createRepository">Create private repository…</button>
+     <div class="test-divider">or connect an existing private repository</div>
+     <label>Owner / repository or GitHub URL<input v-model.trim="repository" placeholder="your-account/rancher-runway-tests" :aria-invalid="!!repository&&!repositorySlug" :aria-describedby="repository&&!repositorySlug?'test-github-repo-error':undefined"/></label>
+     <p v-if="repository&&!repositorySlug" id="test-github-repo-error" class="test-caption">Enter owner/repository or a repository URL such as https://github.com/owner/repository.</p>
+     <div class="test-inline-actions">
+      <button class="test-button" :disabled="!!pending||!repositorySlug" @click="linkRepository">Connect repository…</button>
+      <button class="test-link" :disabled="!!pending" @click="loadRepositories">{{ pending==='github-repositories'?'Loading repositories…':repositories?'Refresh repository list':'Browse available' }}</button>
+     </div>
+     <div v-if="repositories?.length" class="test-repo-list"><button v-for="repo in repositories" :key="repo.full_name" :aria-pressed="repositorySlug===repo.full_name" @click="repository=repo.full_name">{{ repo.full_name }}</button></div>
+     <p v-else-if="repositories" class="test-caption" role="status">No active private repositories are available to this App. Grant it access to a private repository, then refresh the list.</p>
+     <a v-if="github.slug" :href="`https://github.com/apps/${encodeURIComponent(github.slug)}/installations/new`" target="_blank" rel="noreferrer" class="test-install-link">Grant the App access to your repository ↗</a>
+     <p class="test-caption">An organization owner may need to approve access.</p>
+    </template>
+    <p v-else class="test-caption">{{ github.login?'Verify or reconnect your GitHub account to choose a repository.':'Connect your GitHub account to choose a repository.' }}</p>
+   </div>
+  </div>
+  <GitHubWorkflows v-if="repositoryConnected" :key="github.repository" :repository="github.repository" :request="request"/>
+  <p v-else-if="accountConnected&&github.repository" class="test-caption">Grant the App access to {{ github.repository }}, then choose Verify connection to browse workflows.</p>
+  <div v-if="github.login" class="test-connection-management"><div><h4>You stay in control.</h4><p>Disconnecting forgets local credentials. Repository deletion always happens manually on GitHub.</p></div><div class="test-inline-actions"><button v-if="github.repository" class="test-button" :disabled="!!pending||!!device" @click="action('github-unlink',{},'Repository disconnected. Files on GitHub are unchanged.')">Disconnect repository</button><button class="test-button" :disabled="!!pending||!!device" @click="disconnect">Disconnect GitHub…</button><button v-if="github.repository&&github.createdRepository" class="test-link test-danger" @click="deleteGuide=!deleteGuide">Delete repository on GitHub…</button></div></div>
   <div v-if="deleteGuide&&github.repository" class="test-delete-guide"><h4>Delete this repository yourself on GitHub</h4><p>Runway cannot delete repositories. On GitHub, open <strong>{{ github.repository }}</strong> → Settings → General → Danger Zone → Delete this repository. Review GitHub’s warnings and confirm there.</p><a class="test-button test-danger" :href="testRepoURL(github.repository,true)" target="_blank" rel="noreferrer">Open repository settings ↗</a><p>Disconnect it here afterward. If access disappears, Runway labels it “Repository unavailable” because permissions may also have changed.</p></div><p v-if="github.login" class="test-caption">To revoke GitHub authorization or uninstall the App, use <a href="https://github.com/settings/apps/authorizations" target="_blank" rel="noreferrer">GitHub settings ↗</a>.</p>
  </div>
  <div v-if="loaded" v-show="view==='configs'" class="test-stage"><ConfigLibrary :request="request" :active="view==='configs'" :current-config="config" @use="useConfig" @close="view='build'"/></div>

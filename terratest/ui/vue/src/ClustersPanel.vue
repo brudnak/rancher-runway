@@ -7,8 +7,6 @@
       <span class="spinner"></span>Destroying {{ clusterDisplayName(state.cleanup.clusterId, state.cleanup.clusterId) }}
       <button type="button" class="underline" @click="openCleanupLogs()">View logs</button>
     </div>
-    <template v-if="!clusterSearch.trim()">
-    <RefreshStatus v-if="!cleanupRunning" :refreshing="state.clusters?.refreshing" label="cluster status" />
     <!-- Active operation is running teardown -->
     <div
       v-if="cleanupRunning"
@@ -19,20 +17,22 @@
       </div>
       <h3 class="mt-4 text-lg font-semibold tracking-tight text-sky-950 dark:text-sky-100">Infrastructure is being torn down</h3>
       <p class="mx-auto mt-2 max-w-2xl text-sm leading-6 text-sky-800/80 dark:text-sky-200/80">
-        Destroy is removing Terraform resources for the selected run. Cluster details are paused so the panel does not show stale unavailable infrastructure.
+        Removing infrastructure for {{ (state.linodeCleanup?.running ? state.linodeCleanup.runId : state.cleanup?.runId) || 'the selected run' }}. Cluster details will resume after cleanup.
       </p>
       <button
         type="button"
-        @click="openCleanupLogs(state.linodeCleanup?.running || state.linodeCleanup?.finishedAt || state.linodeCleanup?.error)"
+        @click="openCleanupLogs(Boolean(state.linodeCleanup?.running))"
         class="mt-4 rounded-lg border border-sky-200 bg-white px-4 py-2 text-sm font-semibold text-sky-800 shadow-sm hover:bg-zinc-50 dark:border-sky-500/30 dark:bg-white/[0.06] dark:text-zinc-200 dark:hover:bg-white/[0.1]"
       >
         Open destroy logs
       </button>
     </div>
 
+    <template v-else-if="!clusterSearch.trim()">
+    <RefreshStatus :refreshing="state.clusters?.refreshing" label="cluster status" />
     <!-- No clusters discovered yet -->
     <div
-      v-else-if="!items.length"
+      v-if="!items.length"
       class="rounded-xl border border-zinc-200 bg-zinc-50 p-4 text-sm text-zinc-600 dark:border-white/10 dark:bg-white/[0.04] dark:text-zinc-400"
     >
       <div
@@ -101,7 +101,7 @@
             {{ managementSectionLabel(groupDeploymentType(activeRunGroup)) }}
           </div>
           <div v-if="activeHA.local" class="min-w-0">
-            <ClusterCard :cluster="activeHA.local" />
+            <ClusterCard :key="activeHA.local.id" :cluster="activeHA.local" />
           </div>
           <div
             v-else
@@ -133,7 +133,7 @@
       </div>
     </div>
     </template>
-    <div v-else-if="!cleanupRunning" class="cluster-home-results"><p class="cluster-home-caption">{{ matchingLive.length }} matching live workspaces</p><ClusterCard v-for="cluster in matchingLive" :key="cluster.id" :cluster="cluster"/><div v-if="!matchingLive.length" class="cluster-home-empty"><Icon name="search"/><h3>No workspaces match.</h3><p>Try a nickname, cluster ID, Rancher URL, or run ID.</p><button type="button" @click="clusterSearch=''">Clear search</button></div></div>
+    <div v-else class="cluster-home-results"><p class="cluster-home-caption">{{ matchingLive.length }} matching live workspaces</p><ClusterCard v-for="cluster in matchingLive" :key="cluster.id" :cluster="cluster"/><div v-if="!matchingLive.length" class="cluster-home-empty"><Icon name="search"/><h3>No workspaces match.</h3><p>Try a nickname, cluster ID, Rancher URL, or run ID.</p><button type="button" @click="clusterSearch=''">Clear search</button></div></div>
 
   </div>
 </template>

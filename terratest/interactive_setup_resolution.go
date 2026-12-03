@@ -6,7 +6,7 @@ import (
 	"log"
 )
 
-func (s *interactiveServer) runResolution() {
+func (s *interactiveServer) runResolution(reviewID string) {
 	tap := &logTap{}
 	tap.onLine = func(line string) { s.appendLog(line) }
 
@@ -52,7 +52,7 @@ func (s *interactiveServer) runResolution() {
 	s.phase = phaseReview
 	s.mu.Unlock()
 
-	s.broadcast(interactiveEvent{Type: "plan", Plan: planText})
+	s.broadcast(interactiveEvent{Type: "plan", Plan: planText, ReviewID: reviewID})
 	s.broadcast(interactiveEvent{Type: "phase", Phase: phaseReview})
 }
 

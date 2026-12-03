@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -22,6 +23,17 @@ type testLabGitHub struct {
 	CreatedRepository bool   `json:"createdRepository"`
 	RepositoryStatus  string `json:"repositoryStatus"`
 }
+
+func (gh *testLabGitHub) connectAccount(login string) {
+	if gh.Login != "" && !strings.EqualFold(gh.Login, login) {
+		gh.Repository = ""
+		gh.CreatedRepository = false
+		gh.RepositoryStatus = ""
+	}
+	gh.Login = login
+	gh.Connected = true
+}
+
 type testLabCredential struct {
 	ClientID     string    `json:"clientId"`
 	AccessToken  string    `json:"access_token"`
@@ -42,6 +54,7 @@ type testLabDevice struct {
 
 var testLabRepoPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_.-]{1,100}$`)
 var testLabClientPattern = regexp.MustCompile(`^[A-Za-z0-9_.-]{5,100}$`)
+var errTestLabOAuthUnavailable = errors.New("GitHub sign-in is temporarily unavailable; try again")
 
 func (s *testLabService) githubOAuth(ctx context.Context, endpoint string, params url.Values, out any) error {
 	req, err := http.NewRequestWithContext(ctx, "POST", "https://github.com/login/"+endpoint, strings.NewReader(params.Encode()))
@@ -52,9 +65,12 @@ func (s *testLabService) githubOAuth(ctx context.Context, endpoint string, param
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	resp, err := s.client.Do(req)
 	if err != nil {
-		return fmt.Errorf("GitHub sign-in is unavailable; try again")
+		return errTestLabOAuthUnavailable
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusRequestTimeout || resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
+		return errTestLabOAuthUnavailable
+	}
 	if resp.StatusCode != 200 {
 		return fmt.Errorf("GitHub sign-in returned HTTP %d", resp.StatusCode)
 	}
@@ -220,6 +236,15 @@ func (s *testLabService) githubAction(ctx context.Context, req testLabRequest) (
 		s.device.NextPoll = time.Now().Add(time.Duration(s.device.Interval) * time.Second)
 		var credential testLabCredential
 		if err := s.githubOAuth(ctx, "oauth/access_token", url.Values{"client_id": {gh.ClientID}, "device_code": {s.device.DeviceCode}, "grant_type": {"urn:ietf:params:oauth:grant-type:device_code"}}, &credential); err != nil {
+			if errors.Is(err, errTestLabOAuthUnavailable) {
+				// Keep any longer polling interval that GitHub has already required.
+				if s.device.Interval < 60 {
+					s.device.Interval = min(s.device.Interval*2, 60)
+				}
+				s.device.NextPoll = time.Now().Add(time.Duration(s.device.Interval) * time.Second)
+				return map[string]any{"pending": true, "interval": s.device.Interval}, nil
+			}
+			s.device = testLabDevice{}
 			return nil, err
 		}
 		if credential.Error == "slow_down" {
@@ -245,41 +270,32 @@ func (s *testLabService) githubAction(ctx context.Context, req testLabRequest) (
 		}
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		if s.library.GitHub.Login != "" && s.library.GitHub.Login != user.Login {
-			s.library.GitHub.Repository = ""
-			s.library.GitHub.CreatedRepository = false
-			s.library.GitHub.RepositoryStatus = ""
-		}
-		s.library.GitHub.Login = user.Login
-		s.library.GitHub.Connected = true
+		s.library.GitHub.connectAccount(user.Login)
 		return map[string]bool{"connected": true}, s.persistLocked()
 	case "github-status":
 		var user struct {
 			Login string `json:"login"`
 		}
 		err := s.githubAPI(ctx, "GET", "/user", nil, &user)
-		s.mu.Lock()
-		s.library.GitHub.Connected = err == nil
-		if err == nil {
-			s.library.GitHub.Login = user.Login
-		}
-		s.mu.Unlock()
 		if err != nil {
+			s.mu.Lock()
+			s.library.GitHub.Connected = false
+			s.mu.Unlock()
 			return nil, err
 		}
+		gh.connectAccount(user.Login)
 		if gh.Repository != "" {
 			_, err = s.githubRepository(ctx, gh.Repository)
-			s.mu.Lock()
 			if err != nil {
-				s.library.GitHub.RepositoryStatus = "Repository unavailable"
+				gh.RepositoryStatus = "Repository unavailable"
 			} else {
-				s.library.GitHub.RepositoryStatus = "Connected"
+				gh.RepositoryStatus = "Connected"
 			}
-			s.mu.Unlock()
 		}
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		return s.library.GitHub, s.persistLocked()
+		s.library.GitHub = gh
+		return gh, s.persistLocked()
 	case "github-disconnect":
 		if req.Confirm != typedConfirmationPhrase {
 			return nil, fmt.Errorf("type confirm to forget the saved connection")
@@ -327,6 +343,25 @@ func (s *testLabService) githubAction(ctx context.Context, req testLabRequest) (
 			}
 		}
 		return map[string]any{"repositories": repos}, nil
+	case "github-workflows", "github-workflow-review":
+		if gh.Repository == "" || !strings.EqualFold(req.Repository, gh.Repository) {
+			return nil, fmt.Errorf("select the connected repository before loading workflows")
+		}
+		repo, err := s.githubRepository(ctx, gh.Repository)
+		if err != nil {
+			return nil, err
+		}
+		if req.Action == "github-workflow-review" {
+			return s.reviewGitHubWorkflow(ctx, repo, req.ID)
+		}
+		var result struct {
+			Total     int               `json:"total_count"`
+			Workflows []testLabWorkflow `json:"workflows"`
+		}
+		if err := s.githubAPI(ctx, "GET", "/repos/"+repo.FullName+"/actions/workflows?per_page=100", nil, &result); err != nil {
+			return nil, workflowReadError(err, "Actions")
+		}
+		return result, nil
 	case "github-link":
 		repo, err := s.githubRepository(ctx, req.Repository)
 		if err != nil {
@@ -368,7 +403,14 @@ func (s *testLabService) githubAction(ctx context.Context, req testLabRequest) (
 		s.library.GitHub.Repository = repo.FullName
 		s.library.GitHub.CreatedRepository = true
 		s.library.GitHub.RepositoryStatus = "Grant App access, then verify"
-		return repo, s.persistLocked()
+		if err := s.persistLocked(); err != nil {
+			s.library.GitHub = gh
+			return struct {
+				testLabRepo
+				LinkWarning string `json:"linkWarning"`
+			}{repo, fmt.Sprintf("GitHub created %s, but Runway could not save the connection (%v). After resolving the local error, grant the App access and choose Connect repository to finish.", repo.FullName, err)}, nil
+		}
+		return repo, nil
 	}
 	return nil, fmt.Errorf("unsupported GitHub action")
 }

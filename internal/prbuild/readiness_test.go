@@ -154,12 +154,12 @@ func TestReadinessBackportsAndDependencies(t *testing.T) {
 	dependency := readinessTestPR(3, "rancher/steve", "main")
 	build := issueReadinessBuild{Line: "2.14", Matches: []issueReadinessMatch{readinessTestMatch(backport, "included", "included")}}
 	report := Report{Issue: Issue{URL: "https://github.com/rancher/rancher/issues/1"}, PRs: []issueReadinessPR{original, backport}}
-	if required, included := readinessBuildCoverage(report, build); required != 1 || included != 1 {
-		t.Fatalf("backport=%d/%d", included, required)
+	if required, included := readinessBuildCoverage(report, build); required != 1 || len(included) != 1 || included[0] != backport.Pull.URL {
+		t.Fatalf("backport=%v/%d", included, required)
 	}
 	report.PRs = append(report.PRs, dependency)
-	if required, included := readinessBuildCoverage(report, build); required != 2 || included != 1 {
-		t.Fatalf("dependency skipped: %d/%d", included, required)
+	if required, included := readinessBuildCoverage(report, build); required != 2 || len(included) != 1 || included[0] != backport.Pull.URL {
+		t.Fatalf("dependency skipped: %v/%d", included, required)
 	}
 	report.PRs[2] = readinessTestPR(3, "rancher/rancher", "feature/unknown")
 	if required, _ := readinessBuildCoverage(report, build); required != 2 {

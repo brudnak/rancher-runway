@@ -5,9 +5,6 @@ import _ "embed"
 //go:embed templates/interactive_setup.html
 var InteractiveSetupHTML string
 
-//go:embed static/interactive_setup.js
-var InteractiveSetupJS string
-
 //go:embed static/setup_build_picker.js
 var SetupBuildPickerJS string
 
@@ -40,3 +37,12 @@ var ControlPanelComponentsCSS string
 
 //go:embed static/release_plan_import.js
 var ReleasePlanImportJS string
+
+//go:embed static/plan-import/release-plan-docx.js
+var ReleasePlanDOCXJS string
+
+//go:embed static/plan-import/release-plan-pdf.js
+var ReleasePlanPDFJS string
+
+//go:embed runway-capabilities.json
+var RunwayCapabilitiesJSON string

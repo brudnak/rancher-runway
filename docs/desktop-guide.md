@@ -8,6 +8,7 @@ For installation, updates, and first-launch approval, see the
 - [Requirements](#requirements)
 - [First run and configuration import](#first-run)
 - [Desktop tools and workflows](#desktop-workflow)
+- [Use Runway from your own AI](assistant.md#use-runway-from-your-own-ai)
 - [Local labs](#local-labs)
 - [Issue packages](#issue-packages)
 - [Cache Lab](#cache-lab)
@@ -36,7 +37,8 @@ use. The setup path does not use `curl | bash`.
 - macOS 12 Monterey or newer with Homebrew
 - AWS credentials and Route53 inputs for AWS or Linode DNS provisioning
 - Linode API token for Linode Docker runs
-- Go, Git, Docker, and k3d only for the optional Steve Lab workflow
+- Steve Lab uses Go, Git, Docker, and k3d. K3D Lab uses Docker and k3d.
+- Running tests locally in Test Lab requires Go and Xcode Command Line Tools or Xcode. You can browse the test catalog and prepare plans before installing them. See [Test Lab prerequisites](test-lab.md#local-workflow).
 
 Tool readiness baselines (November 2026):
 
@@ -45,7 +47,7 @@ Tool readiness baselines (November 2026):
 | kubectl | 1.37.0 | Major 1; choose a client within one minor of the target cluster |
 | Helm | 4.3.1 | Major 4 (`helm`); minimum advisory baseline 4.0.0 |
 | Terraform | 1.16.3 | Major 1 from HashiCorp's tap |
-| Go | 1.27.1 | Source builds / Steve Lab only; core desktop operations use the bundled worker |
+| Go | 1.27.1 | Source builds, Steve Lab, and local Test Lab runs. Core provisioning uses Runway’s bundled worker. |
 
 Baselines are recorded in [`terratest/system_readiness.json`](../terratest/system_readiness.json).
 Newer versions within the required major pass the baseline check. Older versions
@@ -158,6 +160,8 @@ open -R ~/.zprofile
 Restart the app after changing shell credentials so new launches inherit them.
 
 ## Desktop Workflow
+
+Choose **Connect AI** in the top bar to connect your own MCP client. It can check assignments, verify fixes, find an existing environment or prepare a reviewed AWS HA launch with the desktop window closed. [Connection and first questions](assistant.md#use-runway-from-your-own-ai)
 
 Runway opens on **Home**, an overview of the workspace with live activity,
 guided workflows, and a searchable guide to every tool. Use the Home icon in
@@ -289,7 +293,7 @@ History probes run separately from the cluster-status discovery worker.
 
 The app protects active work:
 
-- Closing the app is blocked while setup, readiness, or cleanup is running.
+- On macOS and Linux the desktop window can close while the shared local service finishes an approved operation. The embedded fallback keeps its window open during active operations.
 - Homebrew upgrades replace only the app bundle; the managed workspace and
   version-matched lifecycle worker remain available to an in-flight release.
 - Development `make setup` installs refuse to replace an open app.
@@ -688,7 +692,7 @@ make room for a new capture; inspect a leftover file before removing it.
   to Unfiled. These controls never delete live Rancher resources or the original
   file used for an import. Completed copies can be exported to Downloads.
 
-The library lives in `automation-output/control-panel/cache-lab` under Runway's
+The library lives in `runway-data/cache-lab/` under Runway's
 workspace. Snapshot files and the manifest have private permissions. Keep the
 whole directory together when backing it up; tokens stored in Keychain are
 separate. Imports must be standalone SQLite files, not a bare copy of a live

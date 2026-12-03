@@ -240,6 +240,9 @@ func (p *localControlPanel) runRecordPath(runID string) string {
 }
 
 func (p *localControlPanel) listRunRecords() []panelRunRecord {
+	return p.readRunRecords(true)
+}
+func (p *localControlPanel) readRunRecords(backfill bool) []panelRunRecord {
 	recordsByID := map[string]panelRunRecord{}
 	entries, err := os.ReadDir(p.runRecordsDir())
 	if err == nil {
@@ -275,11 +278,13 @@ func (p *localControlPanel) listRunRecords() []panelRunRecord {
 			recordsByID[current.RunID] = current
 			// Preserve legacy current-only records before a new setup selects a
 			// different current run. Never overwrite a concurrent status update.
-			p.runRecordsMu.Lock()
-			if _, err := os.Stat(p.runRecordPath(current.RunID)); os.IsNotExist(err) {
-				p.writeRunRecord(current)
+			if backfill {
+				p.runRecordsMu.Lock()
+				if _, err := os.Stat(p.runRecordPath(current.RunID)); os.IsNotExist(err) {
+					p.writeRunRecord(current)
+				}
+				p.runRecordsMu.Unlock()
 			}
-			p.runRecordsMu.Unlock()
 		}
 	}
 

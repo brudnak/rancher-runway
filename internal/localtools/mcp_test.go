@@ -1,0 +1,34 @@
+package localtools
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+)
+
+func TestMCPLauncherPreservesWorkspaceOnReconnect(t *testing.T) {
+	const root = "/tmp/QA checkout"
+	const app = "/Applications/Rancher Runway.app/Contents/MacOS/Rancher Runway"
+	config, err := os.UserConfigDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	managed := filepath.Join(config, "Rancher Runway", "workspace")
+	for _, tc := range []struct {
+		exe, root string
+		auto      bool
+		args      []string
+	}{
+		{app, managed, true, []string{"mcp"}},
+		{app, root, true, []string{"mcp", "-repo", root}},
+		{app, managed, false, []string{"mcp", "-repo", managed}},
+		{"/usr/local/bin/rancher-runway", root, true, []string{"mcp", "-repo", root}},
+		{"/tmp/go-build1234/b001/exe/rancher-runway", root, true, []string{"-C", root, "run", "./cmd/rancher-runway", "mcp", "-repo", root}},
+	} {
+		r := MCPServerCommand(tc.exe, tc.root, tc.auto)
+		if !slices.Equal(r.Args, tc.args) || r.Command == "" {
+			t.Error(r, tc)
+		}
+	}
+}

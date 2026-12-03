@@ -5,7 +5,7 @@ import ControlPanelHeader from './ControlPanelHeader.vue';
 import {fullscreen,theme,setTheme,setPanelFullscreen,refreshChecks,manualRefreshInFlight,stopPanel,lifecycleRunning,state,quitPending,quitError} from './store.js';
 import {refreshMyWork} from './my-work-store.mjs';
 defineEmits(['settings','dismiss']);
-const busy=computed(()=>lifecycleRunning.value||state.value?.testLab?.running);
+const busy=computed(()=>typeof window.runtime?.Quit !== 'function' && (lifecycleRunning.value||state.value?.testLab?.running));
 function refreshWorkspace(){refreshChecks();void refreshMyWork({force:true});}
 </script>
 <template>

@@ -442,6 +442,31 @@ func TestHandleControlPanelStaticAssetServesAllowlistedModules(t *testing.T) {
 	}
 }
 
+func TestReleasePlanImporterServesItsLazyParsers(t *testing.T) {
+	panel := &localControlPanel{}
+	load := func(path string) string {
+		t.Helper()
+		request := httptest.NewRequest(http.MethodGet, "http://127.0.0.1"+path, nil)
+		request.RemoteAddr = "127.0.0.1:1234"
+		request.Header.Set("Referer", "http://127.0.0.1/static/release_plan_import.js")
+		recorder := httptest.NewRecorder()
+		panel.handleControlPanelStaticAsset(recorder, request)
+		if recorder.Code != http.StatusOK || !strings.Contains(recorder.Header().Get("Content-Type"), "javascript") {
+			t.Fatalf("could not load app module %s: status %d", path, recorder.Code)
+		}
+		return recorder.Body.String()
+	}
+	entry := load("/static/release_plan_import.js")
+	for _, parser := range []string{"release-plan-docx.js", "release-plan-pdf.js"} {
+		if !strings.Contains(entry, "./plan-import/"+parser) {
+			t.Fatalf("importer is missing the relative import for %s", parser)
+		}
+		if load("/static/plan-import/"+parser) == "" {
+			t.Fatalf("embedded parser %s is empty", parser)
+		}
+	}
+}
+
 func TestHandleControlPanelStaticAssetBlocksUnknownAssets(t *testing.T) {
 	panel := &localControlPanel{token: "token"}
 

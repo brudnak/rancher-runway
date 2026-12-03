@@ -10,7 +10,8 @@ import (
 	"unicode"
 )
 
-func parsePRBuildPullRequestURL(input string) (Target, error) {
+// ParsePullRequestURL validates the exact pull request identity accepted by the verifier.
+func ParsePullRequestURL(input string) (Target, error) {
 	hasControl := strings.IndexFunc(input, unicode.IsControl) >= 0
 	input = strings.TrimSpace(input)
 	invalid := func() (Target, error) {

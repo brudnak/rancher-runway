@@ -2,13 +2,13 @@
 import {computed, onBeforeUnmount, onMounted, ref, useId} from 'vue';
 import {parseCaseTitles, caseTitlesError} from './issue-package-titles.mjs';
 
-const props = defineProps({modelValue:{type:String,default:''}, disabled:Boolean, existingCount:{type:Number,default:0}, packageTitle:String, saveStatus:String, saveError:String});
+const props = defineProps({modelValue:{type:String,default:''}, disabled:Boolean, reviewingSuggestions:Boolean, existingCount:{type:Number,default:0}, packageTitle:String, saveStatus:String, saveError:String});
 const emit = defineEmits(['update:modelValue', 'create', 'cancel']);
 const id = useId(), dialog = ref(null), writing = ref(null);
 const titles = computed(() => parseCaseTitles(props.modelValue));
 const error = computed(() => caseTitlesError(titles.value, props.existingCount));
 const canCreate = computed(() => !props.disabled && titles.value.length > 0 && !error.value);
-const example = '1. Test case one\n2. Test something else here\n3. Test another thing here\n4. And something else here';
+const example = 'Owner can edit the project\nViewer can read the project\nViewer cannot edit the project';
 let previousOverflow;
 
 onMounted(() => {
@@ -36,18 +36,18 @@ function shortcut(event) {
     <dialog ref="dialog" class="title-composer" :aria-labelledby="`${id}-heading`" @cancel.prevent="emit('cancel')" @keydown.stop>
       <div class="tc-topbar">
         <div class="tc-context"><span class="tc-eyebrow">TEST PLAN</span><span class="tc-package">{{ packageTitle }}</span></div>
-        <div class="tc-top-actions"><span class="tc-save" role="status">{{ saveStatus }}</span><button type="button" class="tc-cancel" aria-keyshortcuts="Escape" @click="emit('cancel')">Back to plan <span aria-hidden="true">↗</span></button></div>
+        <div class="tc-top-actions"><span class="tc-save" role="status">{{ reviewingSuggestions ? 'Unsaved review' : saveStatus }}</span><button type="button" class="tc-cancel" aria-keyshortcuts="Escape" @click="emit('cancel')">Back to plan <span aria-hidden="true">↗</span></button></div>
       </div>
       <header class="tc-heading">
-        <h2 :id="`${id}-heading`">What do you want to test?</h2>
-        <p :id="`${id}-hint`">One case per line. Details can come later.</p>
+        <h2 :id="`${id}-heading`">Add case titles</h2>
+        <p :id="`${id}-hint`">{{ reviewingSuggestions ? 'Review these titles before adding them. Back to plan keeps your previous title list.' : 'Paste or write one title per line. The cases are added to your working plan.' }}</p>
       </header>
       <label class="tc-sr-only" :for="`${id}-titles`">Test case titles</label>
       <textarea ref="writing" :id="`${id}-titles`" class="tc-writing" :value="modelValue" :disabled="disabled" :placeholder="example" :aria-describedby="`${id}-hint${error ? ` ${id}-error` : ''}`" :aria-invalid="!!error" rows="4" spellcheck="true" autofocus @input="emit('update:modelValue', $event.target.value)" @keydown="shortcut"/>
       <p v-if="error || saveError" :id="`${id}-error`" class="tc-error" role="alert">{{ error || saveError }}</p>
       <footer>
         <div class="tc-count" aria-live="polite" aria-atomic="true">{{ titles.length }} {{ titles.length === 1 ? 'test case' : 'test cases' }}<small v-if="existingCount"> · {{ existingCount }} already in your plan</small></div>
-        <div class="tc-actions"><span class="tc-shortcut"><kbd>⌘ / Ctrl</kbd> + <kbd>Enter</kbd></span><button type="button" class="tc-create" :disabled="!canCreate" aria-keyshortcuts="Control+Enter Meta+Enter" @click="create">{{ existingCount ? 'Add cases' : 'Create test plan' }}</button></div>
+        <div class="tc-actions"><span class="tc-shortcut"><kbd>⌘ / Ctrl</kbd> + <kbd>Enter</kbd></span><button type="button" class="tc-create" :disabled="!canCreate" aria-keyshortcuts="Control+Enter Meta+Enter" @click="create">{{ titles.length === 1 ? 'Add case to plan' : 'Add cases to plan' }}</button></div>
       </footer>
     </dialog>
   </Teleport>

@@ -198,11 +198,11 @@ func (s *issuePackageService) exportPackageLibrary(req issuePackageRequest) (any
 	}
 	var buffer bytes.Buffer
 	writer := zip.NewWriter(&buffer)
-	index := issuePackageLibrary{Version: 1, Revision: lib.Revision, Buckets: groups, Unfiled: []string{}}
+	index := issuePackageLibrary{Version: lib.Version, Revision: lib.Revision, Buckets: []issuePackageBucket{}, Unfiled: []string{}}
 	total := 0
 	revisions := map[string]string{}
 	count := 0
-	report := "# " + issuePackageMarkdownText(title) + "\n\nOrdered package archive. Unzip and import the individual `.runway-issue-package.json` files in Runway. Only saved plans and observations are exported.\n\n"
+	report := "# " + issuePackageMarkdownText(title) + "\n\nExtract the ZIP and use **Import a package** in Runway for each `.runway-issue-package.json` file. Imported packages appear in Unfiled as new local copies. Use the numbered folders and `library.json` to recreate your bucket order.\n\n"
 	put := func(name string, raw []byte) error {
 		total += len(raw)
 		if total > 256<<20 {
@@ -216,6 +216,11 @@ func (s *issuePackageService) exportPackageLibrary(req issuePackageRequest) (any
 		return err
 	}
 	for i, b := range groups {
+		if b.ID == "unfiled" {
+			index.Unfiled = b.PackageIDs
+		} else {
+			index.Buckets = append(index.Buckets, b)
+		}
 		report += "## " + issuePackageMarkdownText(b.Name) + "\n\n"
 		for j, id := range b.PackageIDs {
 			pkg, err := s.get(id)

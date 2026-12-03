@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -127,6 +128,57 @@ func TestIssuePackageLibraryBulkExportPortableAndPrivate(t *testing.T) {
 	}
 	if bundles != 1 {
 		t.Fatal("missing portable package")
+	}
+}
+
+func TestIssuePackageLibraryBulkExportIndex(t *testing.T) {
+	s := packageTestService(t)
+	s.exportRoot = t.TempDir()
+	filed := packageTestPlan(t, s)
+	unfiled := packageTestPlan(t, s)
+	lib := s.packageLibrarySnapshot()
+	bucket := issuePackageBucket{ID: cachelab.ID(), Name: "Milestone", PackageIDs: []string{filed.ID}}
+	lib.Buckets = []issuePackageBucket{bucket}
+	lib.Unfiled = []string{unfiled.ID}
+	result, err := s.savePackageLibrary(issuePackageRequest{Library: &lib})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lib = result.(map[string]any)["library"].(issuePackageLibrary)
+	for _, tc := range []struct {
+		name    string
+		scope   string
+		buckets []issuePackageBucket
+		unfiled []string
+	}{
+		{"whole library", "", lib.Buckets, lib.Unfiled},
+		{"named bucket", bucket.ID, lib.Buckets, []string{}},
+		{"unfiled", "unfiled", []issuePackageBucket{}, lib.Unfiled},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			exported, err := s.exportPackageLibrary(issuePackageRequest{Library: &lib, Revision: lib.Revision, BucketID: tc.scope})
+			if err != nil {
+				t.Fatal(err)
+			}
+			archive, err := zip.OpenReader(exported.(map[string]any)["path"].(string))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer archive.Close()
+			file, err := archive.Open("library.json")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer file.Close()
+			var index issuePackageLibrary
+			if err := json.NewDecoder(file).Decode(&index); err != nil {
+				t.Fatal(err)
+			}
+			want := issuePackageLibrary{Version: lib.Version, Revision: lib.Revision, Buckets: tc.buckets, Unfiled: tc.unfiled}
+			if !reflect.DeepEqual(index, want) {
+				t.Errorf("index = %#v, want %#v", index, want)
+			}
+		})
 	}
 }
 

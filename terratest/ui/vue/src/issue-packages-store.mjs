@@ -24,6 +24,6 @@ export function createClusterIssuePackage(clusterId) {
 let refreshInFlight;
 export async function refreshIssuePackageSummaries() {
   if(refreshInFlight)return refreshInFlight;
-  refreshInFlight=(async()=>{const response=await apiFetch('/api/issue-packages');if(!response.ok)throw new Error(await response.text());const result=await response.json();issuePackageMilestoneBuckets.value=(result.library?.buckets||[]).filter(bucket=>bucket.sourceMilestone);issuePackageSummaries.value=(result.packages||[]).map(pkg=>({id:pkg.id,title:pkg.title,status:pkg.status,issueUrl:pkg.issueUrl,fixUrl:pkg.fixUrl,fixTitle:pkg.fixTitle,updatedAt:pkg.updatedAt,sessions:pkg.sessions||[],cases:pkg.cases||[]}));return issuePackageSummaries.value;})().finally(()=>{refreshInFlight=null;});
+  refreshInFlight=(async()=>{const response=await apiFetch('/api/issue-packages');if(!response.ok)throw new Error(await response.text());const result=await response.json();issuePackageMilestoneBuckets.value=(result.library?.buckets||[]).filter(bucket=>bucket.sourceMilestone);issuePackageSummaries.value=(result.packages||[]).map(pkg=>({id:pkg.id,revision:pkg.revision,title:pkg.title,status:pkg.status,issueUrl:pkg.issueUrl,fixUrl:pkg.fixUrl,fixTitle:pkg.fixTitle,updatedAt:pkg.updatedAt,sessions:pkg.sessions||[],cases:pkg.cases||[]}));return issuePackageSummaries.value;})().finally(()=>{refreshInFlight=null;});
   return refreshInFlight;
 }

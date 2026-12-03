@@ -26,7 +26,7 @@ func preflightRancherAssets(plans []*RancherResolvedPlan) ([]*RancherResolvedPla
 		for _, command := range plan.HelmCommands {
 			kubeVersion := helmKubeVersionFromRKE2Version(cmp.Or(plan.RecommendedK3SVersion, plan.RecommendedRKE2Version))
 			ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
-			summary, mismatch := checkPlannedRancherAssets(ctx, command, kubeVersion, service, catalog)
+			summary, mismatch := checkPlannedRancherAssets(ctx, command, kubeVersion, service, catalog, plan)
 			cancel()
 			if mismatch != nil {
 				return nil, fmt.Errorf("Rancher %d chart preflight: %w", i+1, mismatch)
@@ -43,20 +43,32 @@ type systemChartImageLookup interface {
 	FetchSourceBuildYAML(context.Context, imagelookup.SourceBuildYAMLRequest) (imagelookup.SourceBuildYAMLResponse, error)
 }
 
-func checkPlannedRancherAssets(ctx context.Context, command, kubeVersion string, images systemChartImageLookup, catalog *helmLabCatalogService) (string, error) {
+func checkPlannedRancherAssets(ctx context.Context, command, kubeVersion string, images systemChartImageLookup, catalog *helmLabCatalogService, plan *RancherResolvedPlan) (string, error) {
+	pinned := plan != nil && (strings.Contains(plan.RancherImageTag, "@") || strings.Contains(plan.AgentImage, "@"))
+	unavailable := func(reason string) (string, error) {
+		if pinned {
+			return "", fmt.Errorf("could not verify the selected image pins: %s", reason)
+		}
+		return "Inconclusive: " + reason, nil
+	}
 	args, err := rancherHelmTemplateArgs(command, kubeVersion)
 	if err != nil {
-		return "Inconclusive: could not parse the Helm invocation", nil
+		return unavailable("could not parse the Helm invocation")
 	}
 	args = append(args, "--show-only", "templates/deployment.yaml")
 	raw, err := exec.CommandContext(ctx, "helm", args...).Output()
 	if err != nil {
 		// The Helm arguments and rendered manifests can contain the bootstrap password.
-		return "Inconclusive: Helm could not render the Rancher deployment", nil
+		return unavailable("Helm could not render the Rancher deployment")
 	}
 	var deployment rancherDeployment
 	if err := yaml.Unmarshal(raw, &deployment); err != nil || deployment.server().Image == "" {
-		return "Inconclusive: could not identify the rendered Rancher server", nil
+		return unavailable("could not identify the rendered Rancher server")
+	}
+	if pinned {
+		if err := verifyRenderedRancherPins(deployment.server(), plan); err != nil {
+			return "", err
+		}
 	}
 	if deployment.assetsImage() == "" {
 		return "Unavailable: the rendered deployment has no separate rancher-assets image", nil

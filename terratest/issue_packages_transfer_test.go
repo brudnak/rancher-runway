@@ -38,6 +38,27 @@ func issuePackageTransferFixture(t *testing.T) (*localControlPanel, *issuePackag
 	return &localControlPanel{token: "package-review-secret"}, s, pkg
 }
 
+func TestIssuePackageExportUsesDisplayedRevision(t *testing.T) {
+	p, s, pkg := issuePackageTransferFixture(t)
+	req := issuePackageRequest{Action: "export", ID: pkg.ID, Revision: pkg.Revision, IncludeNotes: true}
+	pkg.Revision = cachelab.ID()
+	pkg.Notes = "edited in another window"
+	if err := s.saveLocked(pkg); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.handleIssuePackageTransfer(context.Background(), s, req); err == nil || !strings.Contains(err.Error(), "package changed") {
+		t.Fatalf("stale export should require a new review: %v", err)
+	}
+	files, err := os.ReadDir(s.exportRoot)
+	if err != nil || len(files) != 0 {
+		t.Fatalf("stale export wrote files: %v, %v", files, err)
+	}
+	req.Revision = pkg.Revision
+	if _, err := p.handleIssuePackageTransfer(context.Background(), s, req); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestIssuePackagePodLogsReportAndBundle(t *testing.T) {
 	_, s, pkg := issuePackageTransferFixture(t)
 	now := time.Now().UTC()
@@ -147,6 +168,40 @@ func TestIssuePackageTransferRoundTripAndReviewBinding(t *testing.T) {
 	}
 	if !strings.Contains(copy.Sessions[0].Conclusion, "not resumed") {
 		t.Fatal("import suggested execution resumed")
+	}
+}
+
+func TestIssuePackageRepeatedImportWithSourceClockAhead(t *testing.T) {
+	p, s, original := issuePackageTransferFixture(t)
+	bundle, err := s.buildBundle(original.ID, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now().UTC().Add(time.Hour)
+	bundle.Package.Sessions[0].StartedAt = start
+	bundle.Package.UpdatedAt = start
+	bundle.ExportedAt = start.Add(time.Minute)
+	preview, err := p.previewIssuePackageImport(&bundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := issuePackageRequest{Action: "import", Bundle: &bundle, ReviewToken: preview.ReviewToken, Confirm: typedConfirmationPhrase}
+	ids := map[string]bool{original.ID: true}
+	revisions := map[string]bool{original.Revision: true}
+	for range 2 {
+		result, err := p.handleIssuePackageTransfer(context.Background(), s, req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pkg := result.(map[string]any)["package"].(issuePackage)
+		session := pkg.Sessions[0]
+		if ids[pkg.ID] || revisions[pkg.Revision] || pkg.OriginID != original.ID {
+			t.Fatal("repeated import did not create an independent copy with the original lineage")
+		}
+		ids[pkg.ID], revisions[pkg.Revision] = true, true
+		if session.Status != "completed" || session.Finding != "inconclusive" || !session.StartedAt.Equal(start) || session.FinishedAt.Before(start) {
+			t.Fatalf("imported attempt lost its recorded start or has an invalid finish: %+v", session)
+		}
 	}
 }
 

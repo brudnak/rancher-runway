@@ -26,15 +26,17 @@ const (
 )
 
 type interactiveEvent struct {
-	Type  string           `json:"type"`
-	Phase interactivePhase `json:"phase,omitempty"`
-	Line  string           `json:"line,omitempty"`
-	Plan  string           `json:"plan,omitempty"`
-	Error string           `json:"error,omitempty"`
+	Type     string           `json:"type"`
+	ReviewID string           `json:"reviewId,omitempty"`
+	Phase    interactivePhase `json:"phase,omitempty"`
+	Line     string           `json:"line,omitempty"`
+	Plan     string           `json:"plan,omitempty"`
+	Error    string           `json:"error,omitempty"`
 }
 
 type interactiveSetupSnapshot struct {
 	Phase     interactivePhase `json:"phase"`
+	ReviewID  string           `json:"reviewId,omitempty"`
 	Logs      []string         `json:"logs"`
 	Plan      string           `json:"plan,omitempty"`
 	Error     string           `json:"error,omitempty"`
@@ -52,6 +54,8 @@ type interactiveRunStart struct {
 }
 
 type interactiveSetupState struct {
+	LinodeRegion          string                           `json:"linodeRegion"`
+	LinodeType            string                           `json:"linodeType"`
 	Token                 string                           `json:"token"`
 	BasePath              string                           `json:"basePath,omitempty"`
 	ConfigPath            string                           `json:"configPath"`
@@ -88,6 +92,7 @@ type interactiveServer struct {
 	phase       interactivePhase
 	logs        []string
 	planText    string
+	reviewID    string
 	resolveErr  string
 	plans       []*RancherResolvedPlan
 	subscribers []chan interactiveEvent

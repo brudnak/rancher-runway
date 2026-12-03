@@ -22,6 +22,9 @@ type packageArchiveMock struct {
 	files                                 map[string][]byte
 	puts, posts, requests                 int
 	shaOverride                           string
+	history                               []string
+	historyStatus                         int
+	historyReads, contentReads, blobReads int
 }
 
 func issuePackageArchiveMockService(t *testing.T) (*testLabService, *packageArchiveMock) {
@@ -58,6 +61,7 @@ func issuePackageArchiveMockService(t *testing.T) (*testLabService, *packageArch
 			return respond(201, testLabRepo{FullName: "fixture/" + body["name"].(string), Private: true, DefaultBranch: "main"}), nil
 		}
 		if strings.Contains(req.URL.Path, "/git/blobs/") {
+			mock.blobReads++
 			sha := req.URL.Path[strings.LastIndex(req.URL.Path, "/")+1:]
 			for _, raw := range mock.files {
 				if issuePackageGitBlobSHA(raw) == sha {
@@ -65,6 +69,20 @@ func issuePackageArchiveMockService(t *testing.T) (*testLabService, *packageArch
 				}
 			}
 			return respond(404, nil), nil
+		}
+		if req.URL.Path == "/repos/fixture/private-archive/commits" {
+			mock.historyReads++
+			if req.Method != http.MethodGet || req.URL.Query().Get("path") != "packages" || req.URL.Query().Get("sha") != "main" || req.URL.Query().Get("per_page") != "100" {
+				t.Fatal("history lookup was not bounded to the archive directory and branch")
+			}
+			if mock.historyStatus != 0 {
+				return respond(mock.historyStatus, nil), nil
+			}
+			rows := []any{}
+			for _, message := range mock.history {
+				rows = append(rows, map[string]any{"commit": map[string]string{"message": message}})
+			}
+			return respond(200, rows), nil
 		}
 		prefix := "/repos/fixture/private-archive/contents/"
 		if !strings.HasPrefix(req.URL.Path, prefix) {
@@ -88,6 +106,7 @@ func issuePackageArchiveMockService(t *testing.T) (*testLabService, *packageArch
 			t.Fatal("archive used a path outside packages")
 		}
 		if req.Method == http.MethodGet {
+			mock.contentReads++
 			raw, exists := mock.files[path]
 			if !exists {
 				return respond(404, nil), nil
@@ -105,7 +124,7 @@ func issuePackageArchiveMockService(t *testing.T) (*testLabService, *packageArch
 		}
 		if req.Method == http.MethodPut {
 			mock.puts++
-			var body struct{ Content, SHA, Branch string }
+			var body struct{ Content, SHA, Branch, Message string }
 			if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
 				t.Fatal(err)
 			}
@@ -121,6 +140,7 @@ func issuePackageArchiveMockService(t *testing.T) (*testLabService, *packageArch
 				t.Fatal(err)
 			}
 			mock.files[path] = raw
+			mock.history = append([]string{body.Message}, mock.history...)
 			return respond(201, map[string]any{"content": issuePackageGitHubContent{Type: "file", Path: path, SHA: issuePackageGitBlobSHA(raw), Size: len(raw)}}), nil
 		}
 		return nil, fmt.Errorf("unexpected method %s", req.Method)
@@ -159,8 +179,9 @@ func TestIssuePackageArchiveBackupRestoreAndPrivacy(t *testing.T) {
 		t.Fatal("stale remote review overwrote a newer backup")
 	}
 	list := call(issuePackageRequest{Action: "archive-list", Repository: req.Repository}).(map[string]any)
-	if len(list["items"].([]map[string]any)) != 1 {
-		t.Fatal("archive listed files outside package directory")
+	items := list["items"].([]issuePackageArchiveFile)
+	if len(items) != 1 || items[0].Name != pkg.Title || items[0].SHA != result["sha"] {
+		t.Fatalf("unexpected archived package: %+v", items)
 	}
 	loaded := call(issuePackageRequest{Action: "archive-load", Repository: req.Repository, SourceID: pkg.ID, RemoteSHA: result["sha"].(string)}).(map[string]any)
 	bundle := loaded["bundle"].(issuePackageBundle)
@@ -185,6 +206,93 @@ func TestIssuePackageArchiveBackupRestoreAndPrivacy(t *testing.T) {
 	}
 	if mock.puts != 1 {
 		t.Fatal("privacy failure still wrote remote data")
+	}
+}
+
+func TestIssuePackageArchiveDiscoverabilityOnFirstRestore(t *testing.T) {
+	p, s, pkg := issuePackageTransferFixture(t)
+	github, mock := issuePackageArchiveMockService(t)
+	p.testLab = github
+	pkg.OriginID = cachelab.ID() // A previously imported package has a new local ID.
+	pkg.Title = "Fixes #9 for @tester · 多言語"
+	pkg.IssueURL = "https://github.com/rancher/rancher/issues/102#issuecomment-77"
+	if err := s.saveLocked(pkg); err != nil {
+		t.Fatal(err)
+	}
+	req := issuePackageRequest{Action: "archive-inspect", ID: pkg.ID, Repository: "fixture/private-archive"}
+	review, err := p.handleIssuePackageTransfer(context.Background(), s, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Action, req.ReviewToken = "archive-backup", review.(map[string]any)["reviewToken"].(string)
+	backup, err := p.handleIssuePackageTransfer(context.Background(), s, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sha := backup.(map[string]any)["sha"].(string)
+	if len(mock.files) != 1 || len(mock.history) != 1 || strings.Contains(mock.history[0], "@tester") {
+		t.Fatal("expected one backup with metadata that cannot trigger mentions")
+	}
+	_, trailer, _ := strings.Cut(mock.history[0], issuePackageArchiveTrailer)
+	raw, err := base64.RawURLEncoding.DecodeString(trailer)
+	var fields map[string]string
+	if err != nil || json.Unmarshal(raw, &fields) != nil || len(fields) != 4 || fields["id"] != pkg.OriginID || fields["sha"] != sha || fields["name"] != pkg.Title || fields["issue"] != "rancher/rancher#102" {
+		t.Fatalf("unexpected commit metadata: %s", raw)
+	}
+	oldID := cachelab.ID()
+	oldPath, _ := issuePackageArchivePath(oldID)
+	legacy, err := s.buildBundle(pkg.ID, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy.Package.ID, legacy.Package.OriginID, legacy.Package.Title = oldID, "", "Legacy investigation"
+	legacyRaw, err := json.Marshal(legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Valid JSON above the inline-content limit. Browsing should not read it.
+	mock.files[oldPath] = append(bytes.Repeat([]byte(" "), 1<<20), legacyRaw...)
+	mock.history = append([]string{
+		"Back up Runway issue package " + oldID, // An older writer.
+		issuePackageArchiveCommit(issuePackageArchiveLabel{ID: oldID, SHA: sha, Name: "Superseded label"}),
+		issuePackageArchiveCommit(issuePackageArchiveLabel{ID: oldID, SHA: issuePackageGitBlobSHA(mock.files[oldPath]), Name: "Unrecognized issue", Issue: "https://example.test/private"}),
+	}, mock.history...)
+
+	// Browse and preview on a different installation with an empty local library.
+	fresh, err := newIssuePackageService(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	reads := mock.contentReads
+	list := func() map[string]issuePackageArchiveFile {
+		t.Helper()
+		result, err := p.handleIssuePackageTransfer(context.Background(), fresh, issuePackageRequest{Action: "archive-list", Repository: req.Repository})
+		if err != nil {
+			t.Fatal(err)
+		}
+		items := map[string]issuePackageArchiveFile{}
+		for _, file := range result.(map[string]any)["items"].([]issuePackageArchiveFile) {
+			items[file.ID] = file
+		}
+		return items
+	}
+	items := list()
+	if len(items) != 2 || items[pkg.OriginID].Name != pkg.Title || items[pkg.OriginID].Issue != fields["issue"] || items[oldID].Name != "" || items[oldID].Path != oldPath {
+		t.Fatalf("fresh archive listing: %+v", items)
+	}
+	mock.historyStatus = 403
+	items = list()
+	if len(items) != 2 || items[pkg.OriginID].Name != "" || items[pkg.OriginID].SHA != sha || mock.contentReads != reads || mock.blobReads != 0 || mock.historyReads != 2 || mock.puts != 1 {
+		t.Fatalf("history denial must leave a browsable archive with no package downloads: %+v", items)
+	}
+	load := issuePackageRequest{Action: "archive-load", Repository: req.Repository, SourceID: oldID, RemoteSHA: items[oldID].SHA}
+	result, err := p.handleIssuePackageTransfer(context.Background(), fresh, load)
+	if err != nil || result.(map[string]any)["preview"].(issuePackageImportPreview).Title != legacy.Package.Title || result.(map[string]any)["issue"] != fields["issue"] || mock.blobReads != 1 {
+		t.Fatalf("failed to review the selected backup: %v", err)
+	}
+	load.RemoteSHA = strings.Repeat("0", 40)
+	if _, err := p.handleIssuePackageTransfer(context.Background(), fresh, load); err == nil {
+		t.Fatal("review accepted a different file revision")
 	}
 }
 

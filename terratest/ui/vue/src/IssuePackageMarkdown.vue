@@ -2,10 +2,10 @@
 import { computed, ref } from 'vue';
 import { packageMarkdownBlocks, packageMarkdownInline } from './issue-package-markdown.mjs';
 import { apiFetch } from './store.js';
-const props=defineProps({content:{type:String,default:''}});
+const props=defineProps({content:{type:String,default:''},absoluteLinksOnly:Boolean});
 const blocks=computed(()=>packageMarkdownBlocks(props.content));
 const error=ref('');
-const inline=text=>packageMarkdownInline(text);
+const inline=text=>packageMarkdownInline(text,props.absoluteLinksOnly);
 async function openLink(event){const anchor=event.target.closest('a');if(!anchor)return;event.preventDefault();try{const response=await apiFetch('/api/open-url',{method:'POST',body:JSON.stringify({url:anchor.href})});if(!response.ok)throw new Error(await response.text());}catch(err){error.value=err.message;}}
 </script>
 <template>

@@ -30,9 +30,9 @@ type issuePackageBundledArtifact struct {
 	Data      string `json:"data"`
 }
 type issuePackageBundle struct {
-	Format     string                       `json:"format"`
-	Version    int                          `json:"version"`
-	ExportedAt time.Time                    `json:"exportedAt"`
+	Format     string                        `json:"format"`
+	Version    int                           `json:"version"`
+	ExportedAt time.Time                     `json:"exportedAt"`
 	Package    issuePackage                  `json:"package"`
 	Artifacts  []issuePackageBundledArtifact `json:"artifacts"`
 }
@@ -345,6 +345,9 @@ func (p *localControlPanel) handleIssuePackageTransfer(ctx context.Context, s *i
 		bundle, err := s.buildBundle(req.ID, req.IncludeNotes, req.ArtifactNames)
 		if err != nil {
 			return nil, err
+		}
+		if req.Revision != "" && req.Revision != bundle.Package.Revision {
+			return nil, errors.New("the package changed; reopen it and review your selections before exporting")
 		}
 		raw, err := json.MarshalIndent(bundle, "", "  ")
 		if err != nil || len(raw) > issuePackageTotalLimit {

@@ -24,6 +24,10 @@ func rancherUpgradeImageSettings(chart helmLabChart, appVersion, override string
 		if !ok {
 			return "", "", imageFields, fmt.Errorf("enter a full Rancher image repository and exact tag")
 		}
+		// Upgrades derive the agent from the server tag and cannot accept a separate agent pin.
+		if strings.Contains(custom.tag, "@") {
+			return "", "", imageFields, fmt.Errorf("the upgrade requires a tagged image so it can resolve the matching agent; use AWS HA Setup for a new environment with separate image pins")
+		}
 		return custom.serverRepository, custom.tag, imageFields, nil
 	}
 	value := func(values map[string]any, key string) string {

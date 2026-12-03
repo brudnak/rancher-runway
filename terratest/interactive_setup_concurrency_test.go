@@ -17,7 +17,7 @@ import (
 func TestInteractiveSetupConcurrentApprovalStartsOneRun(t *testing.T) {
 	var starts atomic.Int32
 	server := &interactiveServer{
-		token: "test", phase: phaseReview, submitted: true,
+		token: "test", phase: phaseReview, submitted: true, reviewID: "current-plan",
 		plans: []*RancherResolvedPlan{{}},
 		responseHandler: func(action string, plans []*RancherResolvedPlan) (interactiveRunStart, error) {
 			starts.Add(1)
@@ -26,13 +26,30 @@ func TestInteractiveSetupConcurrentApprovalStartsOneRun(t *testing.T) {
 	}
 	mux := http.NewServeMux()
 	server.registerHandlersAt(mux, nil, "")
+	for _, stale := range []string{"", "previous-plan"} {
+		request := httptest.NewRequest(http.MethodPost, "/respond?token=test", strings.NewReader("action=continue&reviewId="+stale))
+		request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		response := httptest.NewRecorder()
+		mux.ServeHTTP(response, request)
+		if response.Code != http.StatusConflict || starts.Load() != 0 {
+			t.Fatalf("stale approval %q started a run: %v", stale, response)
+		}
+	}
+	// Changing targets in Ask can discard only the plan being replaced.
+	request := httptest.NewRequest(http.MethodPost, "/respond?token=test", strings.NewReader("action=cancel&reviewId=older-plan"))
+	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, request)
+	if response.Code != http.StatusConflict || server.reviewID != "current-plan" {
+		t.Fatal("a stale discard replaced the active plan")
+	}
 	results := make(chan *httptest.ResponseRecorder, 2)
 	var workers sync.WaitGroup
 	for range 2 {
 		workers.Add(1)
 		go func() {
 			defer workers.Done()
-			request := httptest.NewRequest(http.MethodPost, "/respond?token=test", strings.NewReader("action=continue"))
+			request := httptest.NewRequest(http.MethodPost, "/respond?token=test", strings.NewReader("action=continue&reviewId=current-plan"))
 			request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 			response := httptest.NewRecorder()
 			mux.ServeHTTP(response, request)

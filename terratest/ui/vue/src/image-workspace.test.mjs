@@ -1,8 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { digestReference, imageEvidenceState, buildPRImageBrief, readImageJSON } from './image-workspace.mjs';
+import { digestReference, imageEvidenceState, buildPRImageBrief, readImageJSON, rancherBuildSource } from './image-workspace.mjs';
 
 const digest = `sha256:${'a'.repeat(64)}`;
+test('Rancher build source recognizes the declared upstream repository', () => {
+  assert.equal(rancherBuildSource('https://github.com/rancher/rancher'), 'Community');
+  assert.equal(rancherBuildSource('https://github.com/Rancher/rancher-prime.git/'), 'Prime');
+  for (const source of [undefined, '', 'https://github.com/example/rancher', 'https://github.com/rancher/rancher-webhook']) {
+    assert.equal(rancherBuildSource(source), 'Unknown');
+  }
+});
+
 test('digest pinning preserves repository and registry port while replacing mutable selectors', () => {
   for (const reference of ['registry.example:5000/team/image:head', `registry.example:5000/team/image@sha256:${'b'.repeat(64)}`, 'registry.example:5000/team/image']) {
     assert.equal(digestReference(reference, digest), `registry.example:5000/team/image@${digest}`);

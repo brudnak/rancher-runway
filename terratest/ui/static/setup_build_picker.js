@@ -162,6 +162,7 @@ export function pickRancherBuild(dialog, { endpoint, token, docker, label, versi
   const clone = selector => get(selector).content.firstElementChild.cloneNode(true)
   const search = get('[data-search]'), age = get('[data-age]'), list = get('[data-builds]')
   const status = get('[data-status]'), direct = get('[data-direct]'), directPreview = get('[data-direct-preview]')
+  const currentVersion = String(version || '').trim()
   const events = new AbortController(), options = { signal: events.signal }
   // Only immutable reported images can be reused within this picker session.
   const verifiedReports = new Map()
@@ -232,7 +233,7 @@ export function pickRancherBuild(dialog, { endpoint, token, docker, label, versi
         showDate(verified.created || build.created)
         field('[data-reference]').textContent = verified.reference
         field('[data-evidence]').innerHTML = buildEvidence(verified, escapeHtml)
-        status.textContent = 'Image verified'
+        status.textContent = verified.reference === currentVersion ? 'Image verified · Matches the version field' : 'Image verified'
         status.dataset.verified = 'true'
         use.textContent = verified.moving ? 'Use moving tag' : 'Use this build'
         use.disabled = false
@@ -262,7 +263,7 @@ export function pickRancherBuild(dialog, { endpoint, token, docker, label, versi
     expanded = null
   }
 
-  const openLine = (card, refresh = false) => {
+  const openLine = (card, refresh = false, previousBuild) => {
     collapse()
     direct.open = false
     directPreview.replaceChildren()
@@ -276,6 +277,7 @@ export function pickRancherBuild(dialog, { endpoint, token, docker, label, versi
     panel.hidden = false
     const previewBuild = (build, focus = true) => {
       const latest = build.version === head.version
+      expanded.previewedBuild = build
       markViewing(build.version)
       showReview(preview, build, latest ? 'Latest build' : 'Selected build', {
         focus, backToLatest: latest ? undefined : () => previewBuild(head),
@@ -284,7 +286,7 @@ export function pickRancherBuild(dialog, { endpoint, token, docker, label, versi
     const markViewing = mountHistory(history, {
       head, urlFor, days: age.value, refresh, signal: controller.signal, onPreview: previewBuild,
     })
-    previewBuild(head, false)
+    previewBuild(previousBuild && previousBuild.version !== head.version ? previousBuild : head, false)
   }
 
   const makeCard = (head, index) => {
@@ -334,7 +336,7 @@ export function pickRancherBuild(dialog, { endpoint, token, docker, label, versi
       indexCache.clear()
       verifiedReports.clear()
     }
-    const openLineName = expanded?.head.line
+    const previousBuild = refresh ? expanded?.previewedBuild : null
     request?.abort()
     const current = request = new AbortController()
     collapse()
@@ -353,8 +355,8 @@ export function pickRancherBuild(dialog, { endpoint, token, docker, label, versi
       cards = data.builds.map(makeCard)
       list.replaceChildren(...cards.map(card => card.row))
       filterCards()
-      const previous = cards.find(card => card.head.line === openLineName && !card.row.hidden)
-      if (previous && !direct.open) openLine(previous, refresh)
+      const previous = previousBuild && cards.find(card => card.head.line === previousBuild.line && !card.row.hidden)
+      if (previous && !direct.open) openLine(previous, refresh, previousBuild)
       get('[data-index-note]').textContent = data.stale
         ? 'Using a saved index because its source is unavailable. Refresh to try again.'
         : 'Build dates and webhook versions come from Webhook Ranch Hand.'
@@ -378,9 +380,18 @@ export function pickRancherBuild(dialog, { endpoint, token, docker, label, versi
     }
   }
 
-  get('[data-target]').textContent = `Choose a build for ${label}.${docker ? ' Standalone Docker availability is checked when you open a build.' : ''}`
+  const target = get('[data-target]')
+  target.textContent = `Choose a build for ${label}.${docker ? ' Standalone Docker availability is checked when you open a build.' : ''}`
+  if (currentVersion) {
+    const value = document.createElement('code')
+    value.style.overflowWrap = 'anywhere'
+    value.textContent = currentVersion
+    target.append(' In this plan: ', value)
+  }
   age.value = '30'; search.value = ''
-  get('[data-direct-image]').value = String(version || '').includes('/') ? version : ''
+  const directImage = get('[data-direct-image]')
+  directImage.value = currentVersion.includes('/') ? currentVersion : ''
+  directImage.placeholder = `stgregistry.suse.com/rancher/${docker ? 'rancher' : 'rancher-server'}:v2.17.0-head`
   direct.open = false
   get('[data-close]').addEventListener('click', () => dialog.close(), options)
   get('[data-refresh]').addEventListener('click', () => loadIndex(true), options)

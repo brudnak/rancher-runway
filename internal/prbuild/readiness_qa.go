@@ -160,7 +160,7 @@ func readinessBackportLinks(body string, target Target) []string {
 			urls = append(urls, "https://github.com/"+repo+"/pull/"+ref[2])
 		}
 		for _, raw := range urls {
-			pr, err := parsePRBuildPullRequestURL(raw)
+			pr, err := ParsePullRequestURL(raw)
 			if err != nil || !strings.EqualFold(pr.owner+"/"+pr.repository, target.owner+"/"+target.repository) || pr.number == target.number {
 				continue
 			}
@@ -185,7 +185,7 @@ func readinessKnownRelease(base string) bool {
 
 // Explicit backport references group alternate integration commits for the same fix.
 // Unrelated fixes, including upstream dependencies, must all have their own evidence.
-func readinessBuildCoverage(report Report, build issueReadinessBuild) (int, int) {
+func readinessBuildCoverage(report Report, build issueReadinessBuild) (int, []string) {
 	rows := report.PRs
 	index := map[string]int{}
 	parent := make([]int, len(rows))
@@ -223,7 +223,8 @@ func readinessBuildCoverage(report Report, build issueReadinessBuild) (int, int)
 	if m := readinessIssuePattern.FindStringSubmatch(report.Issue.URL); len(m) == 4 {
 		issueRepo = m[1] + "/" + m[2]
 	}
-	required, included := 0, 0
+	required := 0
+	var proven []string
 	for key, group := range groups {
 		if !confirmed[key] {
 			continue
@@ -250,22 +251,25 @@ func readinessBuildCoverage(report Report, build issueReadinessBuild) (int, int)
 			continue
 		}
 		required++
-		covered := false
+		var representative string
 		for _, p := range candidates {
 			if p.Error != "" || !p.Pull.Merged {
 				continue
 			}
 			for _, m := range build.Matches {
 				if strings.EqualFold(m.PR, p.Pull.URL) && m.Server.Verdict == "included" && (m.Agent.Verdict == "included" || strings.EqualFold(p.Pull.Repository, "rancher/webhook") && m.Agent.Verdict == "not_applicable") {
-					covered = true
+					if representative == "" || p.Pull.URL < representative {
+						representative = p.Pull.URL
+					}
 				}
 			}
 		}
-		if covered {
-			included++
+		if representative != "" {
+			proven = append(proven, representative)
 		}
 	}
-	return required, included
+	sort.Strings(proven)
+	return required, proven
 }
 
 // Explicit PR issue declarations are common in Steve/webhook, where GitHub's Development link is absent.

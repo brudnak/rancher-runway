@@ -222,6 +222,82 @@ func TestTestLabRedactionAcrossWrites(t *testing.T) {
 type testLabRoundTrip func(*http.Request) (*http.Response, error)
 
 func (f testLabRoundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestTestLabGitHubDevicePollRetriesTransientFailures(t *testing.T) {
+	s := testLabFixture(t)
+	s.device = testLabDevice{DeviceCode: "fixture-code", Interval: 5, ExpiresAt: time.Now().Add(time.Hour)}
+	responses := []struct {
+		status   int
+		body     string
+		interval int
+	}{
+		{0, "", 10},
+		{503, "private upstream details", 20},
+		{429, "", 40},
+		{408, "", 60},
+		{502, "", 60},
+		{200, `{"error":"authorization_pending"}`, 60},
+		{200, `{"error":"slow_down"}`, 65},
+		{503, "", 65},
+	}
+	calls := 0
+	s.client = &http.Client{Transport: testLabRoundTrip(func(r *http.Request) (*http.Response, error) {
+		reply := responses[calls]
+		calls++
+		if reply.status == 0 {
+			return nil, fmt.Errorf("private transport details")
+		}
+		return &http.Response{StatusCode: reply.status, Body: io.NopCloser(strings.NewReader(reply.body))}, nil
+	})}
+	for i, want := range responses {
+		s.device.NextPoll = time.Time{}
+		before := time.Now()
+		result, err := s.githubAction(context.Background(), testLabRequest{Action: "github-poll"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		poll := result.(map[string]any)
+		if len(poll) != 2 || poll["pending"] != true || poll["interval"] != want.interval || s.device.DeviceCode != "fixture-code" {
+			t.Fatalf("poll %d: got %v, want pending with interval %d and original code", i+1, poll, want.interval)
+		}
+		if s.device.NextPoll.Before(before.Add(time.Duration(want.interval) * time.Second)) {
+			t.Fatal("next poll allowed before retry interval")
+		}
+		if _, err := s.githubAction(context.Background(), testLabRequest{Action: "github-poll"}); err != nil || calls != i+1 {
+			t.Fatalf("early retry reached GitHub: calls=%d, err=%v", calls, err)
+		}
+	}
+}
+
+func TestTestLabGitHubDevicePollStopsOnRejectionOrExpiry(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		body string
+	}{
+		{"denied", `{"error":"access_denied","error_description":"private details"}`},
+		{"expired_at_github", `{"error":"expired_token","error_description":"private details"}`},
+		{"expired_locally", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := testLabFixture(t)
+			s.device = testLabDevice{DeviceCode: "fixture-code", Interval: 10, ExpiresAt: time.Now().Add(time.Hour)}
+			if tc.body == "" {
+				s.device.ExpiresAt = time.Now().Add(-time.Second)
+			}
+			s.client = &http.Client{Transport: testLabRoundTrip(func(r *http.Request) (*http.Response, error) {
+				if tc.body == "" {
+					t.Fatal("contacted GitHub after expiry")
+				}
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(tc.body))}, nil
+			})}
+			_, err := s.githubAction(context.Background(), testLabRequest{Action: "github-poll"})
+			if err == nil || strings.Contains(err.Error(), "private") || s.device.DeviceCode != "" {
+				t.Fatalf("poll retained code or failed to return a safe terminal error: %v", err)
+			}
+		})
+	}
+}
+
 func TestTestLabGitHubDevicePollingAndDisconnect(t *testing.T) {
 	s := testLabFixture(t)
 	s.library.GitHub.ClientID = "Iv1.fixture"
@@ -570,5 +646,54 @@ func TestTestLabCreateRepositoryIsPrivateAndExplicit(t *testing.T) {
 	}
 	if !s.library.GitHub.CreatedRepository {
 		t.Fatal("dedicated repository origin not recorded")
+	}
+}
+
+func TestTestLabCreateRepositoryLocalSaveRecovery(t *testing.T) {
+	s := testLabFixture(t)
+	previous := testLabGitHub{Login: "fixture", Connected: true, Repository: "fixture/old", RepositoryStatus: "Connected"}
+	s.library.GitHub = previous
+	s.credential.AccessToken = "fake"
+	creates := 0
+	s.client = &http.Client{Transport: testLabRoundTrip(func(r *http.Request) (*http.Response, error) {
+		switch r.Method + " " + r.URL.Path {
+		case "POST /user/repos":
+			creates++
+		case "GET /repos/fixture/new":
+		default:
+			t.Fatalf("unexpected GitHub request: %s %s", r.Method, r.URL.Path)
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"full_name":"fixture/new","private":true}`))}, nil
+	})}
+	root := s.root
+	s.root = filepath.Join(root, "missing")
+	value, err := s.githubAction(context.Background(), testLabRequest{Action: "github-create", Name: "new", Confirm: typedConfirmationPhrase})
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var result struct {
+		FullName string `json:"full_name"`
+		Warning  string `json:"linkWarning"`
+	}
+	if err := json.Unmarshal(data, &result); err != nil || result.FullName != "fixture/new" || !strings.Contains(result.Warning, result.FullName) || !strings.Contains(result.Warning, "Connect repository") {
+		t.Fatalf("incomplete recovery response: %s (%v)", data, err)
+	}
+	if s.library.GitHub != previous {
+		t.Fatalf("unsaved connection replaced previous state: %+v", s.library.GitHub)
+	}
+	s.root = root
+	if _, err := s.githubAction(context.Background(), testLabRequest{Action: "github-link", Repository: result.FullName, Confirm: typedConfirmationPhrase}); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := newTestLabService(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if creates != 1 || reloaded.library.GitHub.Repository != result.FullName {
+		t.Fatalf("got %d creates and saved repository %q", creates, reloaded.library.GitHub.Repository)
 	}
 }

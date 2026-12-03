@@ -52,6 +52,7 @@ type issueReadinessBuild struct {
 	Ready         bool                  `json:"ready"`
 	RequiredFixes int                   `json:"requiredFixes"`
 	IncludedFixes int                   `json:"includedFixes"`
+	ProvenFixPRs  []string              `json:"provenFixPRs,omitempty"`
 }
 type Report struct {
 	CheckedAt        time.Time             `json:"checkedAt"`
@@ -146,7 +147,7 @@ func (s *Service) readinessLinks(ctx context.Context, owner, repo string, number
 	out := readinessDiscovery{refs: map[string]string{}, statuses: []Status{}, templates: []readinessQATemplate{}, warnings: []string{}, linksComplete: true, workflowComplete: true, qaComplete: true}
 	rank := map[string]int{"mention": 1, "reference": 2, "fix": 3}
 	add := func(raw, kind string) {
-		target, err := parsePRBuildPullRequestURL(raw)
+		target, err := ParsePullRequestURL(raw)
 		if err == nil {
 			key := strings.ToLower(target.url)
 			if rank[kind] > rank[out.refs[key]] {
@@ -353,18 +354,33 @@ func (s *Service) readinessBuilds(ctx context.Context) ([]issueReadinessBuild, [
 func (s *Service) CheckIssue(ctx context.Context, req Request) (Report, error) {
 	return s.checkIssue(ctx, req, s.readinessBuilds)
 }
+
+// ParseIssueURL parses a full GitHub issue URL using the same rules as readiness checks.
+func ParseIssueURL(value string) (Target, error) {
+	match := readinessIssuePattern.FindStringSubmatch(strings.TrimSpace(value))
+	if len(match) != 4 {
+		return Target{}, &imagelookup.InputError{Message: "choose a full github.com issue URL"}
+	}
+	repo, err := NormalizeRepository(match[1] + "/" + match[2])
+	if err != nil {
+		return Target{}, err
+	}
+	number, err := strconv.Atoi(match[3])
+	if err != nil {
+		return Target{}, &imagelookup.InputError{Message: "choose a valid GitHub issue number"}
+	}
+	return Target{owner: match[1], repository: match[2], number: number, url: fmt.Sprintf("https://github.com/%s/issues/%d", repo, number)}, nil
+}
+
 func (s *Service) checkIssue(ctx context.Context, req Request, discoverBuilds func(context.Context) ([]issueReadinessBuild, []string)) (Report, error) {
 	s.defaults()
 	report := Report{CheckedAt: s.now().UTC(), Statuses: []Status{}, PRs: []issueReadinessPR{}, Builds: []issueReadinessBuild{}, Warnings: []string{}, Complete: true, LinksComplete: true, PRsComplete: true, WorkflowComplete: true, ImagesComplete: true, Platform: prBuildPlatform}
-	match := readinessIssuePattern.FindStringSubmatch(strings.TrimSpace(req.IssueURL))
-	if len(match) != 4 {
-		return report, &imagelookup.InputError{Message: "choose a full github.com issue URL"}
-	}
-	repo := match[1] + "/" + match[2]
-	if _, err := NormalizeRepository(repo); err != nil {
+	target, err := ParseIssueURL(req.IssueURL)
+	if err != nil {
 		return report, err
 	}
-	number, _ := strconv.Atoi(match[3])
+	repo := target.owner + "/" + target.repository
+	number := target.number
 	Notify(ctx, "Reading current issue state, ownership, and QA labels…")
 	if err := s.runGitHubJSON(ctx, fmt.Sprintf("repos/%s/issues/%d", repo, number), "{number,title,html_url,state,state_reason,body,updated_at,labels:[.labels[]|{name}],assignees:[.assignees[]|{login}],milestone:(.milestone|if . == null then null else {number,title,state,due_on} end),pull_request}", &report.Issue, "issue"); err != nil {
 		return report, err
@@ -372,7 +388,7 @@ func (s *Service) checkIssue(ctx context.Context, req Request, discoverBuilds fu
 	if report.Issue.PullRequest != nil || report.Issue.Number != number {
 		return report, fmt.Errorf("the selected URL is not an issue")
 	}
-	report.Issue.URL = fmt.Sprintf("https://github.com/%s/issues/%d", repo, number)
+	report.Issue.URL = target.url
 	if IssueQANone(report.Issue) {
 		report.Verdict = "qa_not_required"
 		report.Title = "QA is not required for this issue."
@@ -382,7 +398,7 @@ func (s *Service) checkIssue(ctx context.Context, req Request, discoverBuilds fu
 		summarizeReadinessWorkflow(&report)
 		return report, nil
 	}
-	discovery := s.readinessLinks(ctx, match[1], match[2], number)
+	discovery := s.readinessLinks(ctx, target.owner, target.repository, number)
 	refs := discovery.refs
 	report.Statuses = discovery.statuses
 	for _, label := range report.Issue.Labels {
@@ -398,7 +414,7 @@ func (s *Service) checkIssue(ctx context.Context, req Request, discoverBuilds fu
 	}
 	report.QA = summarizeReadinessQA(discovery.templates, discovery.qaComplete)
 	for _, raw := range readinessPRLinkPattern.FindAllString(report.Issue.Body, -1) {
-		target, err := parsePRBuildPullRequestURL(raw)
+		target, err := ParsePullRequestURL(raw)
 		if err == nil && refs[strings.ToLower(target.url)] == "" {
 			refs[strings.ToLower(target.url)] = "mention"
 		}
@@ -423,7 +439,7 @@ func (s *Service) checkIssue(ctx context.Context, req Request, discoverBuilds fu
 			report.Warnings = append(report.Warnings, "PR lookup timed out.")
 			break
 		}
-		target, _ := parsePRBuildPullRequestURL(raw)
+		target, _ := ParsePullRequestURL(raw)
 		row := issueReadinessPR{Relationship: refs[raw], Pull: PullRequest{URL: raw, Repository: target.owner + "/" + target.repository, Number: target.number}}
 		pull, err := s.fetchPull(ctx, target)
 		if err == nil {
@@ -488,7 +504,7 @@ func (s *Service) checkIssue(ctx context.Context, req Request, discoverBuilds fu
 			for i, b := range report.Builds {
 				registries[i] = RegistryResult{Registry: b.Registry, Label: b.Label, Server: b.Server, Agent: b.Agent}
 			}
-			target, _ := parsePRBuildPullRequestURL(pr.Pull.URL)
+			target, _ := ParsePullRequestURL(pr.Pull.URL)
 			Notify(ctx, "Checking fix inclusion · "+pr.Pull.Repository+"#"+strconv.Itoa(pr.Pull.Number))
 			err := s.compareReadinessRevisions(ctx, target, pr.Pull, registries)
 			if err != nil {
@@ -523,7 +539,9 @@ func summarizeIssueReadiness(r *Report) {
 	readyCount := 0
 	for i := range r.Builds {
 		b := &r.Builds[i]
-		b.RequiredFixes, b.IncludedFixes = readinessBuildCoverage(*r, *b)
+		// One matched PR represents each required fix, including backport families.
+		b.RequiredFixes, b.ProvenFixPRs = readinessBuildCoverage(*r, *b)
+		b.IncludedFixes = len(b.ProvenFixPRs)
 		b.Ready = r.LinksComplete && r.PRsComplete && b.RequiredFixes > 0 && b.IncludedFixes == b.RequiredFixes && b.Server.Found && b.Agent.Found && b.Server.Error == "" && b.Agent.Error == ""
 		if b.Ready && (r.TargetLine == "" || r.TargetLine == b.Line) {
 			readyCount++

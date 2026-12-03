@@ -21,6 +21,8 @@ import (
 )
 
 type localControlPanel struct {
+	assistantOnce        sync.Once
+	assistant            *runwayAssistant
 	linodeInventory      linodeinventory.Service
 	token                string
 	sessionID            string
@@ -89,6 +91,7 @@ type ControlPanelServerOptions struct {
 }
 
 type ControlPanelServer struct {
+	agentPlans  agentReviewState
 	panel       *localControlPanel
 	baseURL     string
 	reused      bool

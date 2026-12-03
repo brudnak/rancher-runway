@@ -26,11 +26,19 @@ An explicit, single-original backport declaration in a discovered PR can identif
 
 Unavailable registries can coexist with an available, proven build. Incomplete issue-link discovery or failed PR lookups prevent an overall ready result. Workflow status, GitHub QA guidance, and local test preparation remain separate from build inclusion. Closing the dialog aborts its request, and a later response cannot replace a different issue’s report.
 
+## Prepare an environment for the selected issue
+
+Open an issue in **My Work** or an **Issue Package** linked to GitHub, then use **Connect AI** to copy the prompt for that issue into your client. You can also ask from the client directly with the issue URL. The MCP tool `find_environment_for_fix` checks the linked fixes, proven Linux/amd64 image pairs and reachable, recorded AWS HA management clusters. The result distinguishes existing clusters with a matching live server digest from builds available for a new environment.
+
+If there is a verified pair, your AI can pass its exact references to `prepare_environment` and show the resolved AWS HA plan. Approval starts the reviewed plan. A broader evidence search is available with `expanded: true`. [Find an environment with a fix](assistant.md#find-an-environment-with-a-fix)
+
 ## Daily My Work briefing
 
 Enable **Settings → Daily issue readiness → Scan My Work automatically each day** to scan the saved My Work scope on the first app open or return to focus each local calendar day. It is off by default and persisted in the workspace. A newly pulled scope can run that day as well. The scan refreshes the milestone from GitHub without creating packages or changing package placement; it updates the saved My Work issue snapshot. **Scan now** is available even with automatic scanning off.
 
 My Work keeps the latest report with its exact scope, observation time, per-issue workflow states, proven server/agent build pairs, GitHub QA template links, and issues without locally saved test cases. Counts exclude closed issues and issues labeled **QA/None**, including labels discovered during a scan. Test-case coverage uses the most recently updated package for each issue, matching My Work’s existing behavior. Reports describe the saved scan, not live counts after later edits.
+
+Under **Available in these head builds**, choose **Show issues** on a build to see which issues the saved scan found in that exact server and agent image pair. You can narrow those rows to **Green light to test** or open an existing issue package. **Show all observations** returns to the full report. This uses the saved scan, including when offline. Older observations with an incomplete image pair still show their count and available digests.
 
 A daily job observes mutable images once and shares that observation across the issues in that job. It checks at most 100 open issues, with a 20-minute overall bound and a four-minute per-issue bound. Completed observations are saved incrementally in the private `.daily-readiness.json` file alongside the issue-package library. Unchecked, incomplete, cancelled, failed, and interrupted work remains visible. Restarting does not repeat that day’s attempted scan; use **Scan now** to retry. Turning off the setting cancels an active automatic scan. Scans require the local Runway server to remain open; this is not an external scheduler.
 

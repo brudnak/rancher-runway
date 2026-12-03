@@ -18,6 +18,8 @@ func interactiveSetupTemplateDataFor(token string, configPath string, initialVer
 
 	initialCustomHostname := settings.CurrentCustomHostnamePrefix()
 	initialStateJSON, _ := json.Marshal(interactiveSetupState{
+		LinodeRegion:          linodeRegion(),
+		LinodeType:            linodeInstanceType(),
 		Token:                 token,
 		BasePath:              normalizeInteractiveBasePath(basePath),
 		ConfigPath:            configPath,

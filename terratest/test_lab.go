@@ -4,13 +4,11 @@ package test
 // executes external test code. Credentials never belong in the library manifest.
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"github.com/brudnak/ha-rancher-rke2/internal/cachelab"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -57,23 +55,23 @@ type testLabResult struct {
 }
 type testLabRun struct {
 	PackageLink          *issuePackageRunLink `json:"packageLink,omitempty"`
-	PackageEvidenceError string              `json:"packageEvidenceError,omitempty"`
-	PackageEvidenceSaved bool                `json:"packageEvidenceSaved,omitempty"`
-	ClusterID            string              `json:"clusterId,omitempty"`
-	ID                   string              `json:"id"`
-	Name                 string              `json:"name"`
-	Host                 string              `json:"host"`
-	SHA                  string              `json:"sha"`
-	Ref                  string              `json:"ref"`
-	Selection            []string            `json:"selection"`
-	Tags                 string              `json:"tags"`
-	Timeout              int                 `json:"timeout"`
-	Status               string              `json:"status"`
-	Stage                string              `json:"stage"`
-	StartedAt            time.Time           `json:"startedAt"`
-	FinishedAt           time.Time           `json:"finishedAt,omitempty"`
-	Error                string              `json:"error,omitempty"`
-	Results              []testLabResult     `json:"results"`
+	PackageEvidenceError string               `json:"packageEvidenceError,omitempty"`
+	PackageEvidenceSaved bool                 `json:"packageEvidenceSaved,omitempty"`
+	ClusterID            string               `json:"clusterId,omitempty"`
+	ID                   string               `json:"id"`
+	Name                 string               `json:"name"`
+	Host                 string               `json:"host"`
+	SHA                  string               `json:"sha"`
+	Ref                  string               `json:"ref"`
+	Selection            []string             `json:"selection"`
+	Tags                 string               `json:"tags"`
+	Timeout              int                  `json:"timeout"`
+	Status               string               `json:"status"`
+	Stage                string               `json:"stage"`
+	StartedAt            time.Time            `json:"startedAt"`
+	FinishedAt           time.Time            `json:"finishedAt,omitempty"`
+	Error                string               `json:"error,omitempty"`
+	Results              []testLabResult      `json:"results"`
 }
 type testLabLibrary struct {
 	Version int            `json:"version"`
@@ -83,7 +81,7 @@ type testLabLibrary struct {
 	GitHub  testLabGitHub  `json:"github"`
 }
 type testLabRequest struct {
-	PackageLink *issuePackageRunLink  `json:"packageLink,omitempty"`
+	PackageLink *issuePackageRunLink `json:"packageLink,omitempty"`
 	ClusterID   string               `json:"clusterId,omitempty"`
 	Action      string               `json:"action"`
 	ID          string               `json:"id"`
@@ -224,47 +222,10 @@ func (s *testLabService) persistLocked() error {
 	return os.Rename(f.Name(), filepath.Join(s.root, "library.json"))
 }
 func testLabKeychain(action, id, value string) (string, error) {
-	if runtime.GOOS != "darwin" {
-		return "", fmt.Errorf("saved credentials require macOS Keychain; leave Remember off to use this session")
-	}
 	if id != "github" && !strings.HasPrefix(id, "plan-") {
 		return "", fmt.Errorf("invalid credential identifier")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	service := "com.rancher-runway.test-lab"
-	args := []string{"find-generic-password", "-s", service, "-a", id, "-w"}
-	if action == "delete" {
-		args = []string{"delete-generic-password", "-s", service, "-a", id}
-	}
-	if action == "write" {
-		encoded := base64.StdEncoding.EncodeToString([]byte(value))
-		cmd := exec.CommandContext(ctx, "/usr/bin/security", "-i")
-		cmd.Stdin = strings.NewReader(fmt.Sprintf("add-generic-password -U -s %s -a %s -w %s\n", service, id, encoded))
-		if _, err := cmd.CombinedOutput(); err != nil {
-			return "", fmt.Errorf("Keychain could not save the credential")
-		}
-		got, err := testLabKeychain("read", id, "")
-		if err != nil || got != value {
-			return "", fmt.Errorf("Keychain did not save the credential")
-		}
-		return "", nil
-	}
-	data, err := exec.CommandContext(ctx, "/usr/bin/security", args...).Output()
-	if err != nil {
-		if code, ok := err.(*exec.ExitError); action == "delete" && ok && code.ExitCode() == 44 {
-			return "", nil
-		}
-		return "", fmt.Errorf("Keychain credential unavailable; reconnect or enter the configuration again")
-	}
-	if action == "delete" {
-		return "", nil
-	}
-	decoded, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(data)))
-	if err != nil {
-		return "", fmt.Errorf("Keychain credential is unreadable")
-	}
-	return string(decoded), nil
+	return runwayKeychainCredential(context.Background(), "com.rancher-runway.test-lab", action, id, value)
 }
 func (p *localControlPanel) stopTestLab() {
 	p.testLabMu.Lock()
@@ -342,7 +303,7 @@ func (p *localControlPanel) handleTestLab(w http.ResponseWriter, r *http.Request
 		p.mu.Unlock()
 		sort.Slice(targets, func(i, j int) bool { return targets[i].Name < targets[j].Name })
 		result = map[string]any{"targets": targets}
-	case "github-config", "github-start", "github-poll", "github-status", "github-disconnect", "github-repositories", "github-link", "github-unlink", "github-create":
+	case "github-config", "github-start", "github-poll", "github-status", "github-disconnect", "github-repositories", "github-link", "github-unlink", "github-create", "github-workflows", "github-workflow-review":
 		result, err = s.githubAction(r.Context(), req)
 	default:
 		result, err = s.mutate(req)

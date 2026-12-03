@@ -3,7 +3,7 @@ import { ref, reactive, computed, watch, nextTick } from "vue";
 import { writeTextToClipboard } from "./clipboard.js";
 import { resumableTab, workspaceTools } from "./home-workspace.mjs";
 import { readJSON } from "./read-json.mjs";
-import { createSingleFlight } from "./local-lab.mjs";
+import { createLatestTask, createSingleFlight } from "./local-lab.mjs";
 import { CONFIRMATION_TEXT, isConfirmed } from "./confirmation.mjs";
 import {
   escapeHtml,
@@ -27,6 +27,7 @@ import {
 // Token & Config retrieval
 const setupData = JSON.parse(document.getElementById("control-panel-data")?.textContent || "{}");
 export const token = setupData.token || "";
+export const localMCPReady = setupData.localMCPReady === true;
 
 // Shared Reactive State variables
 export const state = ref(window.rancherControlPanelState || {});
@@ -172,7 +173,9 @@ export const apiFetch = async (path, options = {}) => {
     },
   });
   if (!response.ok) {
-    throw new Error((await response.text()) || "Request failed.");
+    const error = new Error((await response.text()).trim() || "Request failed.");
+    error.status = response.status;
+    throw error;
   }
   return response;
 };
@@ -615,6 +618,7 @@ export const renderLogViewer = () => {
 
 export const setActiveLogContext = (mode, clusterId, namespace, podName) => {
   logs.mode = mode;
+  logs.statusText = "";
   logs.runId = "";
   logs.clusterId = clusterId;
   logs.namespace = namespace;
@@ -622,38 +626,47 @@ export const setActiveLogContext = (mode, clusterId, namespace, podName) => {
 };
 
 // Log handlers
+const logSnapshot = createLatestTask();
 let livePollGeneration = 0;
 let streamPollTimer = null;
 
-export const fetchPodLogTail = async (clusterId, namespace, podName) => {
+export const fetchPodLogTail = async (clusterId, namespace, podName, signal) => {
   const params = new URLSearchParams({ cluster: clusterId, namespace, pod: podName });
-  const response = await apiFetch(`/api/logs?${params.toString()}`);
-  const payload = await response.json();
+  const request = requestSignal => apiFetch(`/api/logs?${params.toString()}`, { signal: requestSignal });
+  const payload = signal
+    ? await (await request(signal)).json()
+    : await readJSON(request, { label: "Pod log refresh" });
   return payload.text || "";
 };
 
-export const fetchDockerLogs = async clusterId => {
+export const fetchDockerLogs = async (clusterId, signal) => {
   const params = new URLSearchParams({ cluster: clusterId });
-  const response = await apiFetch(`/api/docker-logs?${params.toString()}`);
+  const response = await apiFetch(`/api/docker-logs?${params.toString()}`, { signal });
   const payload = await response.json();
   return payload.text || "";
 };
 
 export const stopStream = (options = {}) => {
-  if (!options.internal && logs.mode === "live" && (logs.liveState === "stopped" || logs.liveState === "error")) {
-    streamLogs(logs.clusterId, logs.namespace, logs.podName, { preserveLogs: true });
-    return;
-  }
-  if (!options.internal && logs.mode === "steveLive" && (logs.liveState === "stopped" || logs.liveState === "error")) {
-    const run = { runId: logs.podName };
-    streamSteveLogs(run, { preserveLogs: true });
-    return;
+  if (!options.internal) {
+    const resume = logs.liveState === "stopped" || logs.liveState === "error";
+    if (logs.mode === "tail" || (logs.mode === "live" && resume)) {
+      streamLogs(logs.clusterId, logs.namespace, logs.podName, { preserveLogs: true });
+      return;
+    }
+    if (logs.mode === "steveLog" || (logs.mode === "steveLive" && resume)) {
+      streamSteveLogs({ runId: logs.podName }, { preserveLogs: true });
+      return;
+    }
+    if (logs.mode !== "live" && logs.mode !== "steveLive") return;
   }
   if (streamPollTimer) {
     window.clearInterval(streamPollTimer);
     streamPollTimer = null;
   }
   livePollGeneration += 1;
+  logSnapshot.cancel();
+  logs.loading = false;
+  activeDockerLogsClusterId.value = "";
 
   if (logs.mode === "live" || logs.mode === "steveLive") {
     if (!options.internal) {
@@ -675,7 +688,8 @@ export const streamLogs = (clusterId, namespace, podName, options = {}) => {
   logs.statusText = `Refreshing live logs for ${podName}...`;
 
   const generation = livePollGeneration;
-  const poll = async () => {
+  const poll = createSingleFlight(async () => {
+    if (generation !== livePollGeneration) return;
     try {
       const text = await fetchPodLogTail(clusterId, namespace, podName);
       if (generation !== livePollGeneration || logs.mode !== "live") {
@@ -695,90 +709,63 @@ export const streamLogs = (clusterId, namespace, podName, options = {}) => {
       renderLogViewer();
       logs.statusText = message;
     }
-  };
+  });
 
   poll();
   streamPollTimer = window.setInterval(poll, 3000);
 };
 
+function loadLogSnapshot(fetchText, loadingStatus, readyStatus) {
+  logs.liveState = "idle";
+  logs.loading = true;
+  logs.rawText = "";
+  logs.statusText = loadingStatus;
+  openLogModal();
+  renderLogViewer();
+
+  const finish = (text, status) => {
+    logs.rawText = text;
+    logs.statusText = status;
+    logs.loading = false;
+    activeDockerLogsClusterId.value = "";
+    renderLogViewer();
+  };
+  return logSnapshot.run(fetchText, text => finish(text, readyStatus), error => {
+    const message = error instanceof Error ? error.message : "Failed to load logs";
+    finish(`[error] ${message}`, message);
+  });
+}
+
 export const loadLogs = async (clusterId, namespace, podName) => {
   stopStream({ internal: true });
   setActiveLogContext("tail", clusterId, namespace, podName);
-  logs.liveState = "idle";
-  logs.loading = true;
-  openLogModal();
-  logs.rawText = "";
-  renderLogViewer();
-  logs.statusText = `Loading logs for ${podName}...`;
-
-  try {
-    logs.rawText = await fetchPodLogTail(clusterId, namespace, podName);
-    renderLogViewer();
-    logs.statusText = `Showing recent logs for ${podName}`;
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "Failed to load logs";
-    logs.statusText = message;
-    logs.rawText = `[error] ${message}`;
-    renderLogViewer();
-  } finally {
-    logs.loading = false;
-  }
+  await loadLogSnapshot(
+    signal => fetchPodLogTail(clusterId, namespace, podName, signal),
+    `Loading logs for ${podName}...`, `Showing recent logs for ${podName}`,
+  );
 };
 
 export const loadDockerLogs = async cluster => {
   const clusterId = cluster?.id || "";
-  if (!clusterId || activeDockerLogsClusterId.value) return;
+  if (!clusterId || activeDockerLogsClusterId.value === clusterId) return;
 
   stopStream({ internal: true });
   activeDockerLogsClusterId.value = clusterId;
   setActiveLogContext("docker", clusterId, "linode", "rancher");
-  logs.liveState = "idle";
-  logs.loading = true;
-  openLogModal();
-  logs.rawText = "";
-  renderLogViewer();
-  logs.statusText = `Loading Docker logs for ${cluster?.name || "Rancher"}...`;
-
-  try {
-    logs.rawText = await fetchDockerLogs(clusterId);
-    renderLogViewer();
-    logs.statusText = "Showing recent Docker logs";
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "Failed to load Docker logs";
-    logs.statusText = message;
-    logs.rawText = `[error] ${message}`;
-    renderLogViewer();
-  } finally {
-    activeDockerLogsClusterId.value = "";
-    logs.loading = false;
-  }
+  await loadLogSnapshot(
+    signal => fetchDockerLogs(clusterId, signal),
+    `Loading Docker logs for ${cluster.name || "Rancher"}...`, "Showing recent Docker logs",
+  );
 };
 
 export const loadSteveLogs = async run => {
   stopStream({ internal: true });
   setActiveLogContext("steveLog", "local", "steve", run.runId);
-  logs.liveState = "idle";
-  logs.loading = true;
-  openLogModal();
-  logs.rawText = "";
-  renderLogViewer();
-  logs.statusText = `Loading Steve logs for ${run.runId}...`;
-
-  try {
+  await loadLogSnapshot(async signal => {
     const params = new URLSearchParams({ runId: run.runId });
-    const response = await apiFetch(`/api/steve/logs?${params.toString()}`);
-    const data = await response.json();
-    logs.rawText = data.text || "";
-    renderLogViewer();
-    logs.statusText = `Showing logs for Steve ${run.runId}`;
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "Failed to load Steve logs";
-    logs.statusText = message;
-    logs.rawText = `[error] ${message}`;
-    renderLogViewer();
-  } finally {
-    logs.loading = false;
-  }
+    const response = await apiFetch(`/api/steve/logs?${params.toString()}`, { signal });
+    return (await response.json()).text || "";
+  }, `Loading Steve logs for ${run.runId}...`, `Showing logs for Steve ${run.runId}`);
 };
 
 export const streamSteveLogs = (run, options = {}) => {
@@ -1417,7 +1404,7 @@ export const quitPending = ref(false);
 export const stopPanel = async () => {
   if (quitPending.value) return;
   quitError.value = "";
-  if (lifecycleRunning.value || state.value?.testLab?.running) {
+  if (typeof wailsRuntime()?.Quit !== "function" && (lifecycleRunning.value || state.value?.testLab?.running)) {
     quitError.value = "A run is still active. Stop it in its workspace before quitting.";
     return;
   }

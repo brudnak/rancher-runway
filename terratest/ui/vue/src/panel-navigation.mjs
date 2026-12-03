@@ -1,4 +1,5 @@
 import { workspaceTools, toolGroups, filterWorkspaceTools } from './home-workspace.mjs';
+import { activeOperations } from '../../static/control_panel_runs.js';
 
 const groupLabels = { operate: 'Deploy & operate', investigate: 'Investigate', local: 'Local tools' };
 const groupIcons = { operate: 'server', investigate: 'search', local: 'flask' };
@@ -32,4 +33,35 @@ export function navigationFocusIndex(key, index, count) {
   if (key === 'ArrowDown') return (index + 1) % count;
   if (key === 'ArrowUp') return (index + count - 1) % count;
   return null;
+}
+
+export function isComposingKey(event) {
+  // WebKit can clear isComposing before the key that commits an IME candidate.
+  return event.isComposing || event.keyCode === 229;
+}
+
+export function workspaceShortcutAvailable(event) {
+  if (event.defaultPrevented || isComposingKey(event)) return false;
+  const dialogs = document.querySelectorAll('dialog[open], [aria-modal="true"]');
+  return !Array.from(dialogs).some(dialog => dialog.getClientRects().length > 0);
+}
+
+const cloudNavigationActivity = [
+  ['setup', 'setup', 'AWS setup running'],
+  ['linodeSetup', 'setup', 'Linode setup running'],
+  ['readiness', 'runs', 'Readiness checks running'],
+  ['downstream', 'runs', 'Downstream provisioning running'],
+  ['cleanup', 'destroy', 'AWS destroy running'],
+  ['linodeCleanup', 'destroy', 'Linode destroy running'],
+  ['cleanupBatch', 'destroy', 'Batch destroy running'],
+  ['awsCleanup', 'aws', 'AWS inventory cleanup running; lifecycle actions are locked'],
+];
+
+export function navigationActivityLabels(state) {
+  const running = new Set(activeOperations(state).map(([kind]) => kind));
+  const labels = {};
+  for (const [kind, workspace, label] of cloudNavigationActivity) {
+    if (running.has(kind)) labels[workspace] = labels[workspace] ? `${labels[workspace]}, ${label}` : label;
+  }
+  return labels;
 }

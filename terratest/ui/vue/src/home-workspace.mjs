@@ -1,25 +1,8 @@
 import { activeOperations } from "../../static/control_panel_runs.js";
-// The home guide describes navigation, never launches infrastructure or commands.
-export const workspaceTools = [
-  { id: 'setup', label: 'Setup', group: 'operate', icon: 'compass', kind: 'Cloud', description: 'Plan and review a Rancher environment.', keywords: 'AWS RKE2 K3s hosted tenant Linode deploy install' },
-  { id: 'runs', label: 'Runs', group: 'operate', icon: 'layers', kind: 'Monitor', description: 'Provisioning progress, logs, and saved runs.', keywords: 'progress status Terraform safety preflight checks' },
-  { id: 'clusters', label: 'Clusters', group: 'operate', icon: 'server', kind: 'Inspect', description: 'Cluster access, health, test history, and SQL cache snapshots.', keywords: 'Kubernetes logs leader endpoint nickname history tests cache snapshots' },
-  { id: 'history', label: 'Retained History', group: 'operate', icon: 'bookmark', kind: 'History', description: 'Organize removed cluster workspaces by milestone or Rancher version.', keywords: 'archive deleted cluster retained tests snapshots milestone version notes trash restore' },
-  { id: 'aws', label: 'AWS Inventory', group: 'operate', icon: 'globe', kind: 'Cloud', description: 'Inspect AWS resources and review cleanup candidates.', keywords: 'owner orphan resources cleanup EC2 IAM' },
-  { id: 'linode', label: 'Linode Resources', group: 'operate', icon: 'globe', kind: 'Cloud', description: 'Inspect token-visible Linode resources and review single-resource cleanup.', keywords: 'Linode inventory admin account instances volumes nodebalancers firewalls delete' },
-  { id: 'destroy', label: 'Destroy', group: 'operate', icon: 'trash', kind: 'Cleanup', description: 'Remove environments and review recorded cost estimates.', keywords: 'costs estimates chart graph CSV export import pricing ledger local data billing teardown delete' },
-  { id: 'images', label: 'Image Lookup', group: 'investigate', icon: 'boxes', kind: 'Read-only', description: 'Rancher builds, image digests, and platform details.', keywords: 'Prime registry digest tag SHA version Docker OCI' },
-  { id: 'pr-builds', label: 'PR Image Check', group: 'investigate', icon: 'branch', kind: 'Read-only', description: 'Find builds that include a pull request.', keywords: 'GitHub fix ancestry included verification' },
-  { id: 'helm', label: 'Helm Lab', group: 'investigate', icon: 'diamond', kind: 'Prepare', description: 'Configure chart values and prepare Helm commands.', keywords: 'chart YAML release upgrade install command' },
-  { id: 'cache', label: 'Cache Lab', group: 'investigate', icon: 'database', kind: 'Inspect', description: 'Capture, query, and compare SQL cache snapshots.', keywords: 'SQLite database vacuum diff query kubeconfig token before after' },
-  { id: 'my-work', label: 'My Work', group: 'investigate', icon: 'folder', kind: 'Plan', description: 'Your milestone, test plans, and readiness briefing.', keywords: 'GitHub assigned unassigned owner milestone coverage progress remaining plans validation' },
-  { id: 'issues', label: 'Issue Radar', group: 'investigate', icon: 'pulse', kind: 'Plan', description: 'Issue ownership and workload by milestone.', keywords: 'GitHub milestone triage team report history delegate' },
-  { id: 'packages', label: 'Issue Packages', group: 'investigate', icon: 'folder', kind: 'Validate', description: 'Organize test plans, sessions, and evidence.', keywords: 'cases steps reproduction validation notes archive private backup bundles' },
-  { id: 'k3d', label: 'K3D Lab', group: 'local', icon: 'boxes', kind: 'Local', description: 'Create and manage local K3s clusters in Docker.', keywords: 'Kubernetes k3s experiment sandbox containers' },
-  { id: 'steve', label: 'Steve Lab', group: 'local', icon: 'flask', kind: 'Local', description: 'Run Steve locally and inspect its API and SQL cache.', keywords: 'API source ref development metrics SQLite experiment' },
-  { id: 'tests', label: 'Test Lab', group: 'local', icon: 'flask', kind: 'Validate', description: 'Run validation tests and review results.', keywords: 'test suite cattle config templates folders README documentation preflight validation GitHub Actions runner regression' },
-  { id: 'settings', label: 'Settings', group: 'local', icon: 'sliders', kind: 'Preferences', description: 'Home layout, daily scans, and reminders.', keywords: 'GPU reminder configuration' },
-];
+import catalog from '../../runway-capabilities.json' with { type: 'json' };
+
+// Home and assistant clients discover the same workspaces.
+export const workspaceTools = catalog.workspaces;
 
 export const toolGroups = [
   { id: 'operate', title: 'Deploy & operate', description: 'From a reviewed plan to a running environment.' },

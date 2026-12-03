@@ -32,8 +32,17 @@ export function formatCaseSteps(steps = []) {
 export function parseCaseSteps(text = '') {
   const steps = [];
   let current = null, field = 'instruction';
-  for (const line of String(text).replace(/\r\n?/g, '\n').split('\n')) {
-    const marker = line.match(/^[ \t]?(?:\d+[.)]|[-*+])(?:[ \t]+(.*)|$)/);
+  const lines = String(text).split(/\r\n?|\n/);
+  // Pasted lists often have a left margin. Keep relative indentation for checks and continuations.
+  let margin = Infinity;
+  for (const line of lines) {
+    const first = line.search(/\S/);
+    if (first >= 0) margin = Math.min(margin, first);
+    if (margin === 0) break;
+  }
+  for (const raw of lines) {
+    const line = current ? raw.slice(margin) : raw.trimStart();
+    const marker = line.match(/^[ \t]?(?:\d+[.)]|[-*+•](?:[ \t]+\[[ xX]\])?|\[[ xX]\])(?:[ \t]+(.*)|$)/);
     if (marker || (line.trim() && !/^\s/.test(line))) {
       current = {instruction:marker ? marker[1] || '' : line, expected:''};
       steps.push(current);

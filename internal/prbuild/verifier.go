@@ -222,7 +222,7 @@ func (s *Service) defaults() {
 
 func (s *Service) Verify(ctx context.Context, request VerifyRequest) (VerifyResponse, error) {
 	s.defaults()
-	target, err := parsePRBuildPullRequestURL(request.PullRequest)
+	target, err := ParsePullRequestURL(request.PullRequest)
 	if err != nil {
 		return VerifyResponse{}, err
 	}

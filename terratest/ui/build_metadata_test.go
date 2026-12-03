@@ -18,8 +18,9 @@ func TestControlPanelBootIncludesBuildBeforeStatusLoads(t *testing.T) {
 	if err := page.Execute(&output, struct {
 		Token           string
 		Build           buildinfo.Info
+		LocalMCPReady   bool
 		SetupEditorHTML template.HTML
-	}{Token: "test-token", Build: build}); err != nil {
+	}{Token: "test-token", Build: build, LocalMCPReady: true}); err != nil {
 		t.Fatal(err)
 	}
 	_, jsonStart, ok := strings.Cut(output.String(), `<script type="application/json" id="control-panel-data">`)
@@ -31,13 +32,14 @@ func TestControlPanelBootIncludesBuildBeforeStatusLoads(t *testing.T) {
 		t.Fatal("missing bootstrap script terminator")
 	}
 	var data struct {
-		Token string         `json:"token"`
-		Build buildinfo.Info `json:"build"`
+		Token         string         `json:"token"`
+		Build         buildinfo.Info `json:"build"`
+		LocalMCPReady bool           `json:"localMCPReady"`
 	}
 	if err := json.Unmarshal([]byte(payload), &data); err != nil {
 		t.Fatalf("invalid or unsafely escaped bootstrap JSON: %v", err)
 	}
-	if data.Token != "test-token" || data.Build != build {
+	if data.Token != "test-token" || data.Build != build || !data.LocalMCPReady {
 		t.Fatalf("bootstrap metadata changed: %#v", data)
 	}
 }

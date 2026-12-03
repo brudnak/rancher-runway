@@ -18,6 +18,7 @@ func TestEmbeddedSetupNavigationVisibility(t *testing.T) {
 	err := page.Execute(&output, struct {
 		Token           string
 		Build           buildinfo.Info
+		LocalMCPReady   bool
 		SetupEditorHTML template.HTML
 	}{Token: "test-token", SetupEditorHTML: template.HTML(`<div id="interactiveSetupRoot"><input id="setup-version" value="v2.16.0"></div>`)})
 	if err != nil {

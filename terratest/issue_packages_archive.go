@@ -16,18 +16,52 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
 )
 
 const issuePackageArchiveDirectory = "packages"
 const issuePackageArchiveLimit = 64 << 20
+const issuePackageArchiveTrailer = "\n\nRunway-Package-v1: "
 
 var issuePackageArchiveSHAPattern = regexp.MustCompile(`^[a-f0-9]{40}$`)
+var issuePackageArchiveIssueURL = regexp.MustCompile(`^https://github\.com/([A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_.-]{1,100})/issues/([1-9][0-9]{0,9})/?$`)
+var issuePackageArchiveIssueRef = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_.-]{1,100}#[1-9][0-9]{0,9}$`)
 
 type issuePackageArchiveFile struct {
 	ID    string `json:"id"`
 	Path  string `json:"path"`
 	SHA   string `json:"sha"`
 	Bytes int    `json:"bytes"`
+	Name  string `json:"name,omitempty"`
+	Issue string `json:"issue,omitempty"`
+}
+
+type issuePackageArchiveLabel struct {
+	ID    string `json:"id"`
+	SHA   string `json:"sha"`
+	Name  string `json:"name"`
+	Issue string `json:"issue,omitempty"`
+}
+
+func issuePackageArchiveTitle(title string) string {
+	return strings.Join(strings.FieldsFunc(title, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsControl(r) || unicode.In(r, unicode.Bidi_Control)
+	}), " ")
+}
+
+func issuePackageArchiveIssue(rawURL string) string {
+	address, _, _ := strings.Cut(rawURL, "#")
+	if match := issuePackageArchiveIssueURL.FindStringSubmatch(address); match != nil {
+		return match[1] + "#" + match[2]
+	}
+	return ""
+}
+
+func issuePackageArchiveCommit(label issuePackageArchiveLabel) string {
+	// Keep user-authored titles out of GitHub's commit-message mention and
+	// issue-closing syntax. Only these four display fields go into history.
+	raw, _ := json.Marshal(label)
+	return "Back up Runway issue package " + label.ID + issuePackageArchiveTrailer + base64.RawURLEncoding.EncodeToString(raw)
 }
 
 type issuePackageGitHubContent struct {
@@ -93,7 +127,48 @@ func issuePackageListArchive(ctx context.Context, github *testLabService, repo t
 		}
 		result = append(result, issuePackageArchiveFile{ID: id, Path: path, SHA: entry.SHA, Bytes: entry.Size})
 	}
+	if len(result) > 0 {
+		issuePackageLabelArchive(ctx, github, repo, result)
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
 	return result, nil
+}
+
+// A single short history lookup can label many files. History may be missing,
+// rate limited or stale; the contents listing remains sufficient for restore.
+func issuePackageLabelArchive(ctx context.Context, github *testLabService, repo testLabRepo, files []issuePackageArchiveFile) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	var commits []struct {
+		Commit struct{ Message string }
+	}
+	endpoint := "/repos/" + repo.FullName + "/commits?path=" + issuePackageArchiveDirectory + "&per_page=100&sha=" + url.QueryEscape(repo.DefaultBranch)
+	if err := issuePackageArchiveAPI(ctx, github, http.MethodGet, endpoint, nil, &commits); err != nil {
+		return
+	}
+	byID := make(map[string]*issuePackageArchiveFile, len(files))
+	for i := range files {
+		byID[files[i].ID] = &files[i]
+	}
+	for _, commit := range commits {
+		subject, trailer, ok := strings.Cut(commit.Commit.Message, issuePackageArchiveTrailer)
+		if !ok || len(trailer) > 4096 {
+			continue
+		}
+		raw, err := base64.RawURLEncoding.DecodeString(strings.TrimSpace(trailer))
+		var label issuePackageArchiveLabel
+		if err != nil || json.Unmarshal(raw, &label) != nil || subject != "Back up Runway issue package "+label.ID {
+			continue
+		}
+		file := byID[label.ID]
+		if file == nil || file.SHA != label.SHA || !packageText(label.Name, 240, true) || (label.Issue != "" && !issuePackageArchiveIssueRef.MatchString(label.Issue)) {
+			continue
+		}
+		file.Name, file.Issue = issuePackageArchiveTitle(label.Name), label.Issue
+		delete(byID, label.ID)
+	}
 }
 
 func issuePackageReadArchive(ctx context.Context, github *testLabService, repo testLabRepo, id string) ([]byte, issuePackageArchiveFile, error) {
@@ -142,7 +217,7 @@ func issuePackageGitBlobSHA(raw []byte) string {
 	return hex.EncodeToString(digest.Sum(nil))
 }
 
-func issuePackageWriteArchive(ctx context.Context, github *testLabService, repo testLabRepo, id, expectedSHA string, raw []byte) (issuePackageArchiveFile, error) {
+func issuePackageWriteArchive(ctx context.Context, github *testLabService, repo testLabRepo, id, expectedSHA string, pkg issuePackage, raw []byte) (issuePackageArchiveFile, error) {
 	path, err := issuePackageArchivePath(id)
 	if err != nil {
 		return issuePackageArchiveFile{}, err
@@ -169,7 +244,9 @@ func issuePackageWriteArchive(ctx context.Context, github *testLabService, repo 
 	if current.SHA != expectedSHA {
 		return issuePackageArchiveFile{}, errors.New("the remote package changed; review the backup again before replacing it")
 	}
-	body := map[string]any{"message": "Back up Runway issue package " + id, "content": base64.StdEncoding.EncodeToString(raw), "branch": repo.DefaultBranch}
+	sha := issuePackageGitBlobSHA(raw)
+	label := issuePackageArchiveLabel{ID: id, SHA: sha, Name: issuePackageArchiveTitle(pkg.Title), Issue: issuePackageArchiveIssue(pkg.IssueURL)}
+	body := map[string]any{"message": issuePackageArchiveCommit(label), "content": base64.StdEncoding.EncodeToString(raw), "branch": repo.DefaultBranch}
 	if expectedSHA != "" {
 		body["sha"] = expectedSHA
 	}
@@ -179,7 +256,7 @@ func issuePackageWriteArchive(ctx context.Context, github *testLabService, repo 
 	if err = issuePackageArchiveAPI(ctx, github, http.MethodPut, "/repos/"+repo.FullName+"/contents/"+path, body, &result); err != nil {
 		return issuePackageArchiveFile{}, err
 	}
-	if result.Content.Path != path || result.Content.SHA != issuePackageGitBlobSHA(raw) {
+	if result.Content.Path != path || result.Content.SHA != sha {
 		return issuePackageArchiveFile{}, errors.New("GitHub accepted the backup but returned an unexpected identity; refresh the archive before retrying")
 	}
 	return issuePackageArchiveFile{ID: id, Path: path, SHA: result.Content.SHA, Bytes: len(raw)}, nil
@@ -238,8 +315,12 @@ func issuePackageArchiveAPI(ctx context.Context, github *testLabService, method,
 		return &testLabGitHubError{Code: response.StatusCode}
 	}
 	if out != nil && response.StatusCode != 204 {
-		raw, err := io.ReadAll(io.LimitReader(response.Body, 96<<20+1))
-		if err != nil || len(raw) > 96<<20 || json.Unmarshal(raw, out) != nil {
+		limit := int64(96 << 20)
+		if strings.Contains(endpoint, "/commits?") {
+			limit = 2 << 20
+		}
+		raw, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
+		if err != nil || int64(len(raw)) > limit || json.Unmarshal(raw, out) != nil {
 			return errors.New("GitHub returned an unreadable or oversized archive response")
 		}
 	}
@@ -293,11 +374,7 @@ func (p *localControlPanel) issuePackageArchiveAction(ctx context.Context, s *is
 		if err != nil {
 			return nil, err
 		}
-		items := []map[string]any{}
-		for _, file := range files {
-			items = append(items, map[string]any{"id": file.ID, "name": "Package " + file.ID[:8], "path": file.Path, "sha": file.SHA, "bytes": file.Bytes})
-		}
-		return map[string]any{"repository": repo.FullName, "items": items}, nil
+		return map[string]any{"repository": repo.FullName, "items": files}, nil
 	case "archive-load":
 		raw, remote, err := issuePackageReadArchive(ctx, github, repo, req.SourceID)
 		if err != nil {
@@ -314,7 +391,7 @@ func (p *localControlPanel) issuePackageArchiveAction(ctx context.Context, s *is
 		if err != nil {
 			return nil, err
 		}
-		return map[string]any{"bundle": bundle, "preview": preview, "sha": remote.SHA, "repository": repo.FullName}, nil
+		return map[string]any{"bundle": bundle, "preview": preview, "sha": remote.SHA, "repository": repo.FullName, "issue": issuePackageArchiveIssue(preview.IssueURL)}, nil
 	case "archive-inspect", "archive-backup":
 		bundle, err := s.buildBundle(req.ID, req.IncludeNotes, req.ArtifactNames)
 		if err != nil {
@@ -357,7 +434,7 @@ func (p *localControlPanel) issuePackageArchiveAction(ctx context.Context, s *is
 		if latest.Revision != bundle.Package.Revision {
 			return nil, errIssuePackageConflict
 		}
-		remote, err := issuePackageWriteArchive(ctx, github, repo, id, req.RemoteSHA, raw)
+		remote, err := issuePackageWriteArchive(ctx, github, repo, id, req.RemoteSHA, bundle.Package, raw)
 		if err != nil {
 			return nil, err
 		}

@@ -1,13 +1,24 @@
 package main
 
 import (
+	"github.com/brudnak/ha-rancher-rke2/internal/runwayagent"
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
 	"github.com/wailsapp/wails/v2/pkg/options/mac"
+	"os"
 )
 
 func main() {
+	if runwayagent.Main(os.Args[1:], func(root string) (string, error) {
+		hydrateDesktopEnvironment()
+		if root != "" {
+			return walkToRepoRoot(root)
+		}
+		return resolveDesktopRepoRoot()
+	}) {
+		return
+	}
 	app := NewApp()
 
 	err := wails.Run(&options.App{

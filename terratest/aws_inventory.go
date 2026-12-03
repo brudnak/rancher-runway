@@ -29,6 +29,9 @@ var awsManagedByTagValues = map[string]bool{
 }
 
 func (p *localControlPanel) discoverAWSInventory(records []panelRunRecord) panelAWSInventoryState {
+	return p.discoverAWSInventoryContext(context.Background(), records)
+}
+func (p *localControlPanel) discoverAWSInventoryContext(parent context.Context, records []panelRunRecord) panelAWSInventoryState {
 	region := strings.TrimSpace(viper.GetString("tf_vars.aws_region"))
 	if region == "" {
 		region = "us-east-2"
@@ -59,7 +62,7 @@ func (p *localControlPanel) discoverAWSInventory(records []panelRunRecord) panel
 		return state
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	ctx, cancel := context.WithTimeout(parent, 12*time.Second)
 	defer cancel()
 
 	cfg, err := awsConfig(ctx, region)

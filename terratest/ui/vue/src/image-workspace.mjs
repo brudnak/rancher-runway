@@ -16,6 +16,13 @@ export async function readImageJSON(request, controller, label, timeoutMs) {
   finally { clearTimeout(timer); controller.signal.removeEventListener('abort', onAbort); }
 }
 
+export function rancherBuildSource(source) {
+  const repository = String(source || '').trim().toLowerCase().replace(/\/$/, '').replace(/\.git$/, '');
+  if (repository === 'https://github.com/rancher/rancher') return 'Community';
+  if (repository === 'https://github.com/rancher/rancher-prime') return 'Prime';
+  return 'Unknown';
+}
+
 export function digestReference(reference, digest) {
   if (!/^sha256:[a-f0-9]{64}$/i.test(digest || '')) return '';
   const input = String(reference || '').trim();

@@ -6,6 +6,7 @@ import {savedTeam,savedTeamMe} from './team-settings-store.mjs';
 import {issueOwnership} from './team-members.mjs';
 import Icon from './HelmLabIcon.vue';
 import IssueReadiness from './IssueReadiness.vue';
+import {useAssistantIssue} from './assistant-issue-context.mjs';
 import DailyReadinessPanel from './DailyReadinessPanel.vue';
 import {changeTracker,trackerBusy,trackerError,selectedTracker} from './release-trackers-store.mjs';
 import {pullMyWork} from './my-work-store.mjs';
@@ -27,6 +28,7 @@ const rows=computed(()=>myWorkRows(props.tracker?{issues:trackerIssues([props.tr
 const metrics=computed(()=>myWorkMetrics(rows.value)),visible=computed(()=>filterMyWork(rows.value,filter.value,query.value).filter(row=>{const ownership=issueOwnership(row.issue,team.value,me.value);return ownerFilter.value==='all'||(ownerFilter.value==='mine'?ownership.mine:ownership.group===ownerFilter.value);}));
 const ownershipCards=computed(()=>[{id:'all',label:'All issues'},{id:'mine',label:'Assigned to you'},{id:'team',label:'Assigned to your team'},{id:'unassigned',label:'Unassigned'},{id:'outside',label:'Outside your team'}].map(card=>({...card,count:rows.value.filter(row=>{const owner=issueOwnership(row.issue,team.value,me.value);return card.id==='all'||(card.id==='mine'?owner.mine:owner.group===card.id);}).length})));
 const detail=computed(()=>rows.value.find(r=>r.issue.html_url===inspected.value));
+useAssistantIssue('my-work', () => detail.value && ({url:detail.value.issue.html_url, title:detail.value.issue.title, fixUrl:detail.value.pkg?.fixUrl}));
 async function openGitHub(url){if(!url)return;scanError.value='';try{await apiFetch('/api/open-url',{method:'POST',body:JSON.stringify({url})});}catch(error){scanError.value=`Could not open GitHub: ${error.message}`;}}
 const reportMatches=computed(()=>{const config=dailyReadiness.value.report?.config;return props.tracker?props.tracker.milestones.some(m=>sameWorkScope(m.config,config)&&(!milestone.value||milestoneKey(m.config)===milestone.value)):sameWorkScope(props.snapshot?.config,config);});
 const cards=[{id:'open',label:'Remaining issues'},{id:'needsPlan',label:'Need a test plan'},{id:'needsReproduction',label:'Need reproduction'},{id:'needsValidation',label:'Ready for validation'},{id:'validated',label:'Validated · still open'},{id:'closed',label:'Closed on GitHub'}];

@@ -9,53 +9,135 @@ import {writeTextToClipboard} from './clipboard.js';
 import {packageBytes,packageDate} from './issue-packages.mjs';
 const props=defineProps({pkg:{type:Object,default:null},initialMode:{type:String,default:'report'}});
 const emit=defineEmits(['imported']);
-const mode=ref(props.pkg?props.initialMode:(props.initialMode==='archive'?'archive':'bundle')),reportDirty=ref(false),reportStale=ref(false),raw=ref(false),markdown=ref(''),includeNotes=ref(false),artifactNames=ref([]),sessionId=ref(''),pending=ref(''),error=ref(''),notice=ref(''),preview=ref(null),bundle=ref(null),archiveReview=ref(null),archives=ref([]),archiveResult=ref(null),fileInput=ref(null),createRepo=ref(false),newRepo=ref('runway-issue-packages');
+const mode=ref(props.pkg?props.initialMode:(props.initialMode==='archive'?'archive':'bundle')),reportDirty=ref(false),reportStale=ref(false),raw=ref(false),markdown=ref(''),includeNotes=ref(false),artifactNames=ref([]),sessionId=ref(''),pending=ref(''),error=ref(''),notice=ref(''),preview=ref(null),bundle=ref(null),archiveReview=ref(null),archives=ref(null),archiveResult=ref(null),fileInput=ref(null),createRepo=ref(false),newRepo=ref('runway-issue-packages');
 let savedRepo='';try{savedRepo=localStorage.getItem('runwayIssuePackageArchive')||'';}catch{}
-const repository=ref(savedRepo),controllers=new Set();let disposed=false;
+const repository=ref(savedRepo),controllers=new Set();let disposed=false,operation=0;
+const readingArchive=computed(()=>pending.value==='list'||pending.value==='load');
 const artifacts=computed(()=>{const unique=new Map();for(const session of props.pkg?.sessions||[])for(const evidence of session.evidence||[])if(evidence.artifact)unique.set(evidence.artifact.name,{...evidence.artifact,label:evidence.name,session:session.name,kind:evidence.kind});return [...unique.values()];});
+const reportIncludedNotes=ref(false);
+const mustRemoveNotes=computed(()=>reportIncludedNotes.value&&!includeNotes.value);
 const selectedBytes=computed(()=>artifacts.value.filter(item=>!item.omitted&&artifactNames.value.includes(item.name)).reduce((sum,item)=>sum+item.bytes,0));
-const options=()=>({id:props.pkg?.id,includeNotes:includeNotes.value,artifactNames:[...artifactNames.value]});
+const options=()=>({id:props.pkg?.id,revision:props.pkg?.revision,includeNotes:includeNotes.value,artifactNames:[...artifactNames.value]});
 async function request(action,fields={}){const controller=new AbortController();controllers.add(controller);const timer=setTimeout(()=>controller.abort(),90000);try{const response=await apiFetch('/api/issue-packages',{method:'POST',body:JSON.stringify({action,...fields}),signal:controller.signal});if(!response.ok)throw new Error(await response.text());return await response.json();}catch(err){if(err.name==='AbortError')throw new Error('The request timed out. Your local package is still safe.');throw err;}finally{clearTimeout(timer);controllers.delete(controller);}}
-async function perform(label,fn){if(pending.value)return;pending.value=label;error.value='';notice.value='';try{await fn();}catch(err){if(!disposed)error.value=err.message;}finally{pending.value='';}}
-async function report(){if(!props.pkg)return;await perform('report',async()=>{const result=await request('report',{id:props.pkg?.id,sessionId:sessionId.value,includeNotes:includeNotes.value});markdown.value=result.markdown;reportDirty.value=false;reportStale.value=false;});}
+async function perform(label,fn){
+  if(pending.value)return;
+  const sequence=++operation;
+  const isCurrent=()=>!disposed&&sequence===operation;
+  pending.value=label;error.value='';notice.value='';
+  try{await fn(isCurrent);}catch(err){if(isCurrent())error.value=err.message;}finally{if(isCurrent())pending.value='';}
+}
+function cancelArchiveRead(){
+  if(!readingArchive.value)return;
+  operation++;
+  for(const controller of controllers)controller.abort();
+  pending.value='';
+}
+async function report(){if(!props.pkg)return;await perform('report',async()=>{const withNotes=includeNotes.value;const result=await request('report',{id:props.pkg?.id,sessionId:sessionId.value,includeNotes:withNotes});markdown.value=result.markdown;reportIncludedNotes.value=withNotes;reportDirty.value=false;reportStale.value=false;});}
 async function exportBundle(){await perform('export',async()=>{const result=await request('export',options());notice.value=`Saved ${result.filename} and ${result.reportFilename} to Downloads.`;});}
-async function previewImport(event){const file=event.target.files?.[0];event.target.value='';if(!file)return;preview.value=null;bundle.value=null;await perform('preview',async()=>{if(file.size>64*1024*1024)throw new Error('Choose a Runway package smaller than 64 MiB.');let content;try{content=JSON.parse(await file.text());}catch{throw new Error('This file is not a readable Runway issue package. Choose a .runway-issue-package.json export.');}const result=await request('import-preview',{bundle:content});bundle.value=content;preview.value=result;});}
-async function importBundle(){await perform('import',async()=>{const result=await request('import',{bundle:bundle.value,reviewToken:preview.value.reviewToken,confirm:'confirm'});preview.value=null;bundle.value=null;emit('imported',result.package);});}
+function clearImportReview(){preview.value=null;bundle.value=null;}
+async function previewImport(event) {
+  const file = event.target.files?.[0];
+  event.target.value = '';
+  if (!file) return;
+  await perform('preview', async () => {
+    clearImportReview();
+    if (/\.zip$/i.test(file.name)) {
+      throw new Error('Extract the ZIP, then choose one .runway-issue-package.json file from inside it.');
+    }
+    if (file.size > 64 * 1024 * 1024) throw new Error('Choose a Runway package of 64 MiB or less.');
+    let content;
+    try {
+      content = JSON.parse(await file.text());
+    } catch {
+      throw new Error('This file is not a readable Runway issue package. Choose a .runway-issue-package.json export.');
+    }
+    const result = await request('import-preview', {bundle: content});
+    bundle.value = content;
+    preview.value = result;
+  });
+}
+async function importBundle(){await perform('import',async()=>{const result=await request('import',{bundle:bundle.value,reviewToken:preview.value.reviewToken,confirm:'confirm'});clearImportReview();emit('imported',result.package);});}
 async function inspectArchive(){archiveReview.value=null;await perform('inspect',async()=>{archiveReview.value=await request('archive-inspect',{...options(),repository:repository.value.trim()});});}
-async function backup(){await perform('backup',async()=>{archiveResult.value=await request('archive-backup',{...options(),repository:repository.value.trim(),remoteSha:archiveReview.value.remoteSha,reviewToken:archiveReview.value.reviewToken});archiveReview.value=null;try{localStorage.setItem('runwayIssuePackageArchive',repository.value.trim());}catch{}notice.value='Private backup saved. Your local package remains available.';});}
-async function listArchive(){await perform('list',async()=>{const result=await request('archive-list',{repository:repository.value.trim()});archives.value=result.items||[];try{localStorage.setItem('runwayIssuePackageArchive',repository.value.trim());}catch{}});}
-async function loadArchive(item){await perform('load',async()=>{const result=await request('archive-load',{repository:repository.value.trim(),sourceId:item.id});bundle.value=result.bundle;preview.value=result.preview;});}
+async function backup(){await perform('backup',async()=>{archiveResult.value=await request('archive-backup',{...options(),repository:repository.value.trim(),remoteSha:archiveReview.value.remoteSha,reviewToken:archiveReview.value.reviewToken});archiveReview.value=null;archives.value=null;clearImportReview();try{localStorage.setItem('runwayIssuePackageArchive',repository.value.trim());}catch{}notice.value='Private backup saved. Your local package remains available.';});}
+async function listArchive() {
+  await perform('list', async isCurrent => {
+    archives.value = null;
+    clearImportReview();
+    const repo = repository.value.trim();
+    const result = await request('archive-list', {repository: repo});
+    if (!isCurrent()) return;
+    archives.value = result.items || [];
+    try { localStorage.setItem('runwayIssuePackageArchive', repo); } catch {}
+  });
+}
+async function loadArchive(item) {
+  await perform('load', async isCurrent => {
+    clearImportReview();
+    const result = await request('archive-load', {
+      repository: repository.value.trim(), sourceId: item.id, remoteSha: item.sha
+    });
+    if (!isCurrent()) return;
+    // Keep the verified label visible if the user cancels this import.
+    item.name = result.preview.title;
+    item.issue = result.issue;
+    bundle.value = result.bundle;
+    preview.value = result.preview;
+  });
+}
 async function makeRepo(){await perform('create-repo',async()=>{const result=await request('archive-create',{repository:newRepo.value.trim(),confirm:'confirm'});repository.value=result.repository||result.fullName||'';createRepo.value=false;notice.value='Private archive repository created. Review a backup when you are ready.';});}
-async function copy(){await perform('copy',async()=>{await writeTextToClipboard(markdown.value);notice.value='Markdown copied. Ready to paste into your GitHub issue.';});}
-function connect(){testWorkspaceIntent.value={view:'github'};setActivePanelTab('tests');}
+async function copy(){if(mustRemoveNotes.value)return;await perform('copy',async()=>{await writeTextToClipboard(markdown.value);notice.value='Markdown copied. Ready to paste into your GitHub issue.';});}
+function connect(){
+  if(pending.value)return;
+  testWorkspaceIntent.value={view:'github',returnTo:'package-archive'};
+  setActivePanelTab('tests');
+}
+watch(repository, () => {
+  cancelArchiveRead();
+  archives.value = null;
+  clearImportReview();
+  notice.value = '';
+  error.value = '';
+}, {flush: 'sync'});
 watch([repository,includeNotes,artifactNames,()=>props.pkg?.revision],()=>{archiveReview.value=null;archiveResult.value=null;},{deep:true});
-watch([includeNotes,sessionId,()=>props.pkg?.revision],()=>{if(mode.value==='report'){if(reportDirty.value)reportStale.value=true;else report();}});
-watch(()=>props.pkg?.id,()=>{includeNotes.value=false;artifactNames.value=[];sessionId.value='';preview.value=null;bundle.value=null;archiveReview.value=null;report();});
-watch(mode,value=>{if(value==='report'&&!reportDirty.value)report();});
+watch([includeNotes,sessionId,()=>props.pkg?.revision],()=>{if(reportDirty.value)reportStale.value=true;else if(mode.value==='report')report();});
+watch(()=>props.pkg?.id,()=>{cancelArchiveRead();includeNotes.value=false;artifactNames.value=[];sessionId.value='';clearImportReview();archiveReview.value=null;report();});
+watch(mode,value=>{cancelArchiveRead();clearImportReview();if(value==='report'&&!reportDirty.value)report();});
 onMounted(()=>{if(props.pkg)report();});onBeforeUnmount(()=>{disposed=true;for(const controller of controllers)controller.abort();});
 </script>
 <template>
 <div class="package-sharing">
-  <div class="ps-tabs" aria-label="Sharing format"><button v-for="item in [{id:'report',label:'GitHub report',icon:'file'},{id:'bundle',label:'Portable bundle',icon:'boxes'},{id:'archive',label:'Private backup',icon:'lock'}].filter(item=>pkg||item.id!=='report')" :key="item.id" type="button" :aria-pressed="mode===item.id" :disabled="!!pending" @click="mode=item.id"><Icon :name="item.icon"/>{{ item.label }}</button></div>
+  <div class="ps-tabs" aria-label="Sharing format"><button v-for="item in [{id:'report',label:'GitHub report',icon:'file'},{id:'bundle',label:'Portable bundle',icon:'boxes'},{id:'archive',label:'Private backup',icon:'lock'}].filter(item=>pkg||item.id!=='report')" :key="item.id" type="button" :aria-pressed="mode===item.id" :disabled="!!pending&&!readingArchive" @click="mode=item.id"><Icon :name="item.icon"/>{{ item.label }}</button></div>
   <p v-if="error" class="ps-notice ps-error" role="alert">{{ error }}</p><p v-if="notice" class="ps-notice" role="status"><Icon name="check"/>{{ notice }}</p>
   <template v-if="mode==='report'">
-    <header class="ps-heading"><div><span class="ps-eyebrow">READY FOR THE ISSUE</span><h3>A clear account of what you found.</h3><p>Recorded environments, manual outcomes, and evidence in editable GitHub Markdown.</p></div><button class="ps-primary" type="button" :disabled="!!pending||!markdown" @click="copy"><Icon name="copy"/>{{pending==='copy'?'Copying…':'Copy Markdown'}}</button></header>
+    <header class="ps-heading"><div><span class="ps-eyebrow">READY FOR THE ISSUE</span><h3>A clear account of what you found.</h3><p>Recorded environments, manual outcomes, and evidence in editable GitHub Markdown.</p></div><button class="ps-primary" type="button" :disabled="!!pending||!markdown||mustRemoveNotes" @click="copy"><Icon name="copy"/>{{pending==='copy'?'Copying…':'Copy Markdown'}}</button></header>
     <div class="ps-toolbar"><label>Sessions<select v-model="sessionId" :disabled="!!pending"><option value="">All sessions</option><option v-for="session in pkg.sessions" :key="session.id" :value="session.id">{{session.name}}</option></select></label><label class="ps-check"><input v-model="includeNotes" :disabled="!!pending" type="checkbox"/>Include private package notes</label><button type="button" class="ps-link" :aria-pressed="raw" @click="raw=!raw">{{raw?'Read preview':'Raw Markdown'}}</button></div>
     <p class="ps-hint">Review before sharing. Case text and evidence descriptions are included; credentials are never requested here.</p><p v-if="raw" class="ps-hint">Edits apply to this copied Markdown. Bundle exports generate a fresh report from the saved package.</p>
-    <div v-if="reportStale" class="ps-notice"><span>The saved package or report options changed. Your Markdown edits are still here.</span><button type="button" :disabled="!!pending" @click="report">Regenerate report</button></div><div class="ps-report"><p v-if="pending==='report'&&!markdown" class="ps-hint">Preparing your report…</p><textarea v-else-if="raw" v-model="markdown" @input="reportDirty=true" rows="24" aria-label="Report Markdown" spellcheck="false"/><Markdown v-else :content="markdown"/></div>
+    <div v-if="reportStale||mustRemoveNotes" class="ps-notice"><span v-if="mustRemoveNotes">This draft was generated with private notes. Regenerate it before copying to apply your current selection. Regenerating replaces the draft.</span><span v-else>The saved package or report options changed. Your Markdown edits are still here.</span><button type="button" :disabled="!!pending" @click="report">Regenerate report</button></div><div class="ps-report"><p v-if="pending==='report'&&!markdown" class="ps-hint">Preparing your report…</p><textarea v-else-if="raw" v-model="markdown" @input="reportDirty=true" rows="24" aria-label="Report Markdown" spellcheck="false"/><Markdown v-else :content="markdown"/></div>
   </template>
   <template v-else>
     <header class="ps-heading"><div><span class="ps-eyebrow">{{mode==='bundle'?'TAKE THE INVESTIGATION WITH YOU':'YOUR PRIVATE ARCHIVE'}}</span><h3>{{mode==='bundle'?'A plan someone else can repeat.':'Local first. Backed up on your terms.'}}</h3><p>{{mode==='bundle'?'Open a shared investigation here. Imports create a separate copy and never execute anything.':'Save a portable package to your private GitHub repository. Credentials stay in your existing GitHub connection.'}}</p></div><Icon :name="mode==='bundle'?'boxes':'lock'"/></header>
     <section v-if="pkg" class="ps-inclusions"><h4>Choose what travels with this package</h4><p>The plan, frozen sessions, and evidence metadata are included. Large attachments are optional.</p><label class="ps-check"><input v-model="includeNotes" type="checkbox" :disabled="!!pending"/>Include private package notes</label><div v-if="artifacts.length" class="ps-artifacts"><label v-for="artifact in artifacts" :key="artifact.name" class="ps-artifact"><input v-model="artifactNames" :value="artifact.name" :disabled="!!pending||artifact.omitted" type="checkbox"/><span><strong>{{artifact.label}}</strong><small>{{artifact.session}} · {{artifact.kind==='cache-snapshot'?'SQL database':'Activity log'}}{{artifact.omitted?' · file not included in imported bundle':''}}</small></span><span>{{packageBytes(artifact.bytes)}}</span></label></div><p v-else class="ps-hint">No copied attachments in this package yet. Attach evidence during an active session.</p><p class="ps-hint">Selected attachments: {{packageBytes(selectedBytes)}}. Logs and databases can contain workload data; inspect them before sharing.</p></section>
     <div v-if="mode==='bundle'" class="ps-bundle-actions"><button v-if="pkg" type="button" class="ps-primary" :disabled="!!pending" @click="exportBundle"><Icon name="download"/>{{pending==='export'?'Exporting…':'Export package & report'}}</button><button type="button" :disabled="!!pending" @click="fileInput.click()"><Icon name="upload"/>Import a package…</button><input ref="fileInput" type="file" accept=".json,application/json" hidden @change="previewImport"/></div>
-    <section v-else class="ps-archive"><div class="ps-archive-label"><h4>Archive repository</h4><button type="button" class="ps-link" @click="connect">Manage GitHub connection <Icon name="arrow"/></button></div><label>Private repository<input v-model="repository" placeholder="your-account/runway-issue-packages" autocomplete="off" :disabled="!!pending"/></label><p class="ps-hint">Runway checks that this repository is private. Backup updates only this package’s archive file and refuses conflicting changes.</p><div class="ps-actions"><button v-if="pkg" type="button" class="ps-primary" :disabled="!!pending||!repository.trim()" @click="inspectArchive"><Icon name="lock"/>{{pending==='inspect'?'Checking repository…':'Review backup'}}</button><button type="button" :disabled="!!pending||!repository.trim()" @click="listArchive"><Icon name="folder"/>Browse saved packages</button><button type="button" class="ps-link" :disabled="!!pending" @click="createRepo=!createRepo">Create private repository…</button></div>
+    <section v-else class="ps-archive"><div class="ps-archive-label"><h4>Archive repository</h4><button type="button" class="ps-link" :disabled="!!pending" @click="connect">Manage GitHub connection <Icon name="arrow"/></button></div><label>Private repository<input v-model="repository" placeholder="your-account/runway-issue-packages" autocomplete="off" :disabled="!!pending&&!readingArchive"/></label><p class="ps-hint">Runway checks that this repository is private. Backup updates only this package’s archive file and refuses conflicting changes.</p><div class="ps-actions"><button v-if="pkg" type="button" class="ps-primary" :disabled="!!pending||!repository.trim()" @click="inspectArchive"><Icon name="lock"/>{{pending==='inspect'?'Checking repository…':'Review backup'}}</button><button type="button" :disabled="!!pending||!repository.trim()" @click="listArchive"><Icon name="folder"/>{{pending==='list'?'Loading saved packages…':'Browse saved packages'}}</button><button type="button" class="ps-link" :disabled="!!pending" @click="createRepo=!createRepo">Create private repository…</button></div>
       <div v-if="createRepo" class="ps-review"><h4>Create a dedicated private archive</h4><p>Creates an empty repository in your GitHub account. This does not upload your package yet.</p><label>Repository name<input v-model="newRepo" maxlength="100" :disabled="!!pending"/></label><Confirm title="Create a private GitHub repository?" :message="`Creates ${newRepo.trim()||'a repository'} in your account. Your package is uploaded only after a separate backup review.`" :busy="!!pending" :disabled="!newRepo.trim()" button-label="Create private repository" @confirm="makeRepo" @cancel="createRepo=false"/></div>
-      <div v-if="archiveReview" class="ps-review"><h4>{{archiveReview.exists?'Update this package’s backup':'Save the first backup'}}</h4><p>{{archiveReview.repository}} · {{packageBytes(archiveReview.bytes)}} · {{includeNotes?'Private notes included':'Private notes excluded'}} · {{artifactNames.length}} attachments</p><p class="ps-hint">{{archiveReview.exists?'The current remote revision was checked. If it changes, Runway will stop and ask you to review again.':'A new package file will be added. Other repository files remain unchanged.'}}</p><button type="button" class="ps-primary" :disabled="!!pending" @click="backup"><Icon name="upload"/>{{pending==='backup'?'Saving backup…':'Save private backup'}}</button></div>
+      <div v-if="archiveReview" class="ps-review"><h4>{{archiveReview.exists?'Update this package’s backup':'Save the first backup'}}</h4><p>{{archiveReview.repository}} · {{packageBytes(archiveReview.bytes)}} · {{includeNotes?'Private notes included':'Private notes excluded'}} · {{artifactNames.length}} attachments</p><p class="ps-hint">The backup commit records the package title and linked GitHub issue number for browsing.</p><p class="ps-hint">{{archiveReview.exists?'The current remote revision was checked. If it changes, Runway will stop and ask you to review again.':'A new package file will be added. Other repository files remain unchanged.'}}</p><button type="button" class="ps-primary" :disabled="!!pending" @click="backup"><Icon name="upload"/>{{pending==='backup'?'Saving backup…':'Save private backup'}}</button></div>
       <p v-if="archiveResult" class="ps-hint">Last saved {{packageDate(archiveResult.savedAt,true)}} · {{archiveResult.path}}</p>
-      <div v-if="archives.length" class="ps-remote-list"><h4>Saved packages</h4><div v-for="item in archives" :key="item.id"><span><strong>{{item.name||item.id}}</strong><small>{{item.path}}</small></span><button type="button" :disabled="!!pending" @click="loadArchive(item)">Review import <Icon name="arrow"/></button></div></div>
+      <div v-if="archives !== null" class="ps-remote-list">
+        <h4>Saved packages</h4>
+        <p v-if="!archives.length" class="ps-hint" role="status">No saved packages in {{ repository.trim() }}.</p>
+        <div v-for="item in archives" :key="item.id">
+          <span>
+            <strong>{{item.name || `Backup ${item.id.slice(0,8)}`}}</strong>
+            <small v-if="item.issue">{{item.issue}}</small>
+            <small v-if="!item.name">Review this backup to see its package title and issue.</small>
+            <small>{{item.path}} · {{packageBytes(item.bytes)}}</small>
+          </span>
+          <button type="button" :disabled="!!pending" :aria-label="`Review import of ${item.name || item.id}`" @click="loadArchive(item)">Review import <Icon name="arrow"/></button>
+        </div>
+      </div>
     </section>
   </template>
-  <div v-if="preview" class="ps-import-review"><h3>Import “{{preview.title}}”?</h3><div class="ps-import-stats"><span><strong>{{preview.cases}}</strong> cases</span><span><strong>{{preview.sessions}}</strong> sessions</span><span><strong>{{preview.artifacts}}</strong> attachments</span><span>{{packageBytes(preview.bytes)}}</span></div><p v-if="preview.issueUrl" class="ps-hint">Issue: {{preview.issueUrl}}</p><p v-if="preview.fixUrl" class="ps-hint">Fix: {{preview.fixTitle||preview.fixUrl}}<template v-if="preview.fixTitle"> · {{preview.fixUrl}}</template></p><p v-for="(warning,index) in preview.warnings" :key="index" class="ps-hint">{{warning}}</p><Confirm title="Add this package to your library?" message="Creates a new local copy. Preserved sessions are read-only. Importing never runs tests or connects to a cluster." :busy="!!pending" button-label="Import package" @confirm="importBundle" @cancel="preview=null;bundle=null"/></div>
+  <div v-if="preview" class="ps-import-review"><h3>Import “{{preview.title}}”?</h3><div class="ps-import-stats"><span><strong>{{preview.cases}}</strong> cases</span><span><strong>{{preview.sessions}}</strong> sessions</span><span><strong>{{preview.artifacts}}</strong> attachments</span><span>{{packageBytes(preview.bytes)}}</span></div><p v-if="preview.issueUrl" class="ps-hint">Issue: {{preview.issueUrl}}</p><p v-if="preview.fixUrl" class="ps-hint">Fix: {{preview.fixTitle||preview.fixUrl}}<template v-if="preview.fixTitle"> · {{preview.fixUrl}}</template></p><p v-for="(warning,index) in preview.warnings" :key="index" class="ps-hint">{{warning}}</p><Confirm title="Add this package to your library?" message="Creates a new local copy. Preserved sessions are read-only. Importing never runs tests or connects to a cluster." :busy="!!pending" button-label="Import package" @confirm="importBundle" @cancel="clearImportReview"/></div>
 </div>
 </template>
 <style scoped>

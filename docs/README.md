@@ -6,6 +6,7 @@ These guides cover detailed app usage, development, and repository automation.
 ## Start Here
 
 - [Desktop guide: setup, configuration, labs, and cleanup](desktop-guide.md)
+- [Connect your AI to Runway and use its MCP tools](assistant.md#use-runway-from-your-own-ai)
 - [Development: source builds, checks, and architecture](development.md)
 - [Advanced usage: CLI and guarded infrastructure tests](advanced-usage.md)
 

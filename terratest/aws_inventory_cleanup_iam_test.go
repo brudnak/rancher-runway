@@ -248,7 +248,8 @@ func TestAWSCleanupIAMRejectsUnverifiedOrUsedResources(t *testing.T) {
 		{"non EC2 trust", "IAM role", "exclusively by EC2", iamCleanupFixture{trust: strings.ReplaceAll(iamTestTrust, "ec2.amazonaws.com", "lambda.amazonaws.com")}},
 		{"associated profile disappeared", "IAM role", "associated instance profile", iamCleanupFixture{missingProfile: true}},
 	}
-	for _, tc := range cases {
+	for i := range cases {
+		tc := &cases[i]
 		t.Run(tc.name, func(t *testing.T) {
 			client := newIAMCleanupSDKFixture(t, &tc.fixture)
 			_, err := client.Inspect(context.Background(), iamTestResource(tc.kind))

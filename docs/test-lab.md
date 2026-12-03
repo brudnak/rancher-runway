@@ -36,11 +36,11 @@ Runway associates a known Rancher URL or pinned kubeconfig/context only when the
 
 Destroy keeps this local history by default. Its separate **Test Lab** and **Cache Lab** cleanup options remove linked test results/logs and cache workspaces/snapshots only after infrastructure cleanup succeeds for the selected run. Failed or canceled destroys preserve history; active lab work is retained with a warning. Saved test plans and reusable cattle-config templates are retained. Historical cluster workspaces stay available after infrastructure is gone.
 
-Cluster names and stable IDs are saved in the private local `automation-output/control-panel/cluster-workspaces.json` manifest. Credentials remain in their existing lab stores. Saved work is stored on the computer running Runway, not uploaded to Kubernetes.
+Cluster names and stable IDs are saved in the workspace’s private `runway-data/cluster-workspaces.json` manifest. Credentials remain in their existing lab stores. Runway keeps this history on the computer running the app.
 
 ### Storage and credentials
 
-Data lives in `automation-output/control-panel/test-lab`:
+The workspace’s `runway-data/test-lab/` directory holds the lab library and its working files.
 
 - `library.json`: catalog, plan metadata, run results, non-secret GitHub connection metadata.
 - `<commit>.tar.gz`: cached source archives.
@@ -115,7 +115,7 @@ The maintainer registers one GitHub App, then distributes its **public client ID
 1. Open [GitHub App registration](https://github.com/settings/apps/new). Choose a product name/homepage and allow installation by other accounts as appropriate for distribution.
 2. Enable **Device flow**. Keep expiring user access tokens enabled. Webhooks are not required for this onboarding implementation.
 3. Request Metadata read access and the **Repository creation (write)** permission for the optional create-private-repository action. GitHub also supports Administration write for repository creation, but prefer the narrower creation permission where available. Do not request deletion permissions for a Runway deletion feature: that feature does not exist.
-4. For the later managed Actions execution phase, review the additional Contents, Workflows, Actions, and Secrets write permissions before enabling that phase. Current onboarding does not install workflow files, upload Rancher secrets, or dispatch workflows.
+4. To browse workflows in Runway, request **Actions: read**. The optional manual-trigger check reads the workflow file on the default branch and also needs **Contents: read**. The repository installation owner must approve changed App permissions in GitHub. For the later managed Actions execution phase, review the additional Contents, Workflows, Actions, and Secrets write permissions before enabling that phase. Current onboarding does not install workflow files, upload Rancher secrets, or dispatch workflows.
 5. In **Test Lab → GitHub connection → Integration configuration**, enter the App client ID and slug. These public settings persist in the local library. Distributions can supply `RUNWAY_GITHUB_CLIENT_ID` and `RUNWAY_GITHUB_APP_SLUG` before Runway starts.
 6. Use **Connect GitHub**, enter the displayed code on GitHub, then authorize the App. Runway honors polling intervals, device-flow expiry, and GitHub's `slow_down` responses. It stores the user/refresh tokens in macOS Keychain and refreshes without a client secret, as supported for device-flow tokens.
 7. Grant the App access to selected repositories. Use an existing active private repository or create a dedicated private repository in the authenticated personal account. Creating a repository may require a subsequent installation-access grant. Organization-owned existing repositories can be connected subject to organization policy; organization repository creation is not included in this first pass.
@@ -127,6 +127,10 @@ Authorization, App installation, and choosing a repository are separate states. 
 **Disconnect repository** only forgets the local link. **Disconnect GitHub** removes the local connection and Keychain token. It does not revoke an authorization or uninstall the App on GitHub; the interface links to GitHub settings for those actions.
 
 For a repository created through Runway, **Delete repository on GitHub…** displays instructions and opens repository settings. The user reviews GitHub's warnings and completes deletion there. Runway has no repository deletion API/action. Missing access is described as **Repository unavailable**, because removal of permissions, a rename, or deletion can all cause that result.
+
+### Browse existing repository workflows
+
+After verifying the linked private repository, choose **Browse workflows**. Runway lists its existing workflows and their enabled or disabled state. Select **Check manual trigger** to inspect the `workflow_dispatch` event and input names on the default branch. The workflow link opens GitHub Actions, where users with write access can choose a branch and inputs for a manually enabled workflow. A runner targeting Rancher needs network access and credentials configured for that workflow. Test Lab does not send its selected tests or cattle-config to GitHub through this handoff.
 
 ### Remaining cloud work
 

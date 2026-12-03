@@ -6,8 +6,6 @@ import CaseEditor from './IssuePackageCaseEditor.vue';
 import TitleComposer from './IssuePackageTitleComposer.vue';
 import PlanEnvironment from './IssuePackagePlanEnvironment.vue';
 import PlanStorage from './IssuePackagePlanStorage.vue';
-import RepositoryOnboarding from './IssuePackageRepositoryOnboarding.vue';
-import {createRepositoryOnboardingController} from './issue-package-repository-onboarding.mjs';
 import {writeTextToClipboard} from './clipboard.js';
 import PackageLibrary from './IssuePackageLibrary.vue';
 import PlanSearch from './IssuePackageSearch.vue';
@@ -18,9 +16,13 @@ import Environment from './IssuePackageEnvironment.vue';
 import LogCapture from './IssuePackageLogCapture.vue';
 import Execution from './IssuePackageExecution.vue';
 import Comparison from './IssuePackageComparison.vue';
+import {registerAssistantPlanTarget} from './issue-package-assistant-handoff.mjs';
+import {caseTitlesError, parseCaseTitles} from './issue-package-titles.mjs';
 import {comparableCase} from './issue-package-comparison.mjs';
 import {createPackageDraftController,packageDraftHasWriting} from './issue-package-drafts.mjs';
 import {apiFetch,activeTab,setActivePanelTab} from './store.js';
+import {useAssistantIssue} from './assistant-issue-context.mjs';
+import {useAssistantEvidencePackage} from './assistant-investigation-evidence.mjs';
 import {issuePackageIntent,issuePackageSummaries,issuePackageReturn} from './issue-packages-store.mjs';
 import {useClusterWorkspaces,clusterWorkspaces,clusterWorkspaceError,refreshClusterWorkspaces,clusterDisplayName,openClusterWorkspace,openClusterTestRun,openClusterCache,testWorkspaceIntent} from './cluster-workspace-store.mjs';
 import {PACKAGE_STATUSES,CASE_OUTCOMES,packageCopy,packageStatus,filterPackages,packageDate,packageBytes,changedPlan,sessionProgress,safePackageURL,packagePlanProblem,newPackageRecordID,packageJourney,JOURNEY_STATE_LABELS,pullRequestReference,fixLookupState} from './issue-packages.mjs';
@@ -29,6 +31,11 @@ useClusterWorkspaces();
 const sessionCaseOrigins=reactive({}),removedCase=ref(null);
 const titleDrafts=reactive({}),planClusters=reactive({}),composerOpen=ref(false),focusWriting=ref(false),copiedPlan=ref(''),copySessionId=ref('');
 const titleLines=computed({get:()=>titleDrafts[selectedId.value]||'',set:value=>{titleDrafts[selectedId.value]=value;}});
+const suggestedTitles=ref(null);
+const composerLines=computed({
+  get:()=>suggestedTitles.value?.text??titleLines.value,
+  set:text=>{if(suggestedTitles.value)suggestedTitles.value.text=text;else titleLines.value=text;}
+});
 const planClusterId=computed({get:()=>planClusters[selectedId.value]||'',set:value=>{planClusters[selectedId.value]=value;}});
 const logCaptureOpen=ref(false),logCaseId=ref(''),logStepId=ref(''),environmentPreview=ref(null),environmentLoading=ref(false),environmentError=ref('');
 let environmentSequence=0,environmentPreviewTimer;
@@ -52,17 +59,19 @@ const observation=computed({get:()=>observationDrafts[observationKey()]??caseRes
   observationDrafts[key]=value;
 }});
 const controllers=new Set();let disposed=false;
-const repositorySetup=ref({phase:'idle',context:null,error:''});
-const repositoryWorkspaceActive=computed(()=>props.active&&activeTab.value==='packages');
-const repositoryOnboarding=createRepositoryOnboardingController({request,onState:state=>{if(!disposed)repositorySetup.value=state;}});
-let creationAttempt=0;
+const packageWorkspaceActive=computed(()=>props.active&&activeTab.value==='packages');
 const current=computed(()=>packages.value.find(item=>item.id===selectedId.value));
+useAssistantEvidencePackage(() => packageWorkspaceActive.value && !newOpen.value && !librarySharing.value ? current.value : null);
+useAssistantIssue('packages', () => packageWorkspaceActive.value && !newOpen.value && !librarySharing.value && current.value && ({url:current.value.issueUrl, title:current.value.issueTitle, fixUrl:current.value.fixUrl}));
 const editable=pkg=>({title:pkg.title||'',issueUrl:pkg.issueUrl||'',issueTitle:pkg.issueTitle||'',fixUrl:pkg.fixUrl||'',fixTitle:pkg.fixTitle||'',summary:pkg.summary||'',status:pkg.status||'planning',notes:pkg.notes||'',cases:packageCopy(pkg.cases||[])});
 const draft=computed(()=>current.value?drafts[current.value.id]:null);
-const composingTitles=computed(()=>repositoryWorkspaceActive.value&&repositorySetup.value.phase==='idle'&&view.value==='plan'&&composerOpen.value&&!!draft.value&&!!writingLoaded[selectedId.value]);
+const composingTitles=computed(()=>packageWorkspaceActive.value&&view.value==='plan'&&composerOpen.value&&!!draft.value&&!!writingLoaded[selectedId.value]);
 const dirty=computed(()=>!!current.value&&!!draft.value&&changedPlan(editable(current.value),draft.value));
 const filtered=computed(()=>filterPackages(packages.value,query.value,statusFilter.value).filter(pkg=>!clusterFilter.value||pkg.sessions?.some(session=>session.environment?.clusterId===clusterFilter.value)));
+const blankCase=ref(null), planCaseEditor=ref(null);
 const selectedCase=computed(()=>draft.value?.cases.find(item=>item.id===selectedCaseId.value));
+const editingCase=computed(()=>blankCase.value||selectedCase.value);
+const showCaseList=computed(()=>draft.value?.cases.length>1||(draft.value?.cases.length===1&&!!blankCase.value));
 const sessions=computed(()=>[...(current.value?.sessions||[])].sort((a,b)=>new Date(b.startedAt)-new Date(a.startedAt)));
 const session=computed(()=>sessions.value.find(item=>item.id===selectedSessionId.value));
 const startBaseline=computed(()=>sessions.value.find(item=>item.id===startDraft.baselineSessionId));
@@ -115,7 +124,7 @@ const nicePurpose=value=>({reproduction:'Reproduction',validation:'Validation',e
 async function readEvidence(item){await perform('read-evidence',async()=>{const result=await request('read-evidence',{id:current.value.id,sessionId:session.value.id,sourceId:item.id});evidencePreview.value={id:item.id,...result,truncated:result.text.length>400000,text:result.text.slice(0,400000)};});}
 const fixShort=pkg=>pullRequestReference(pkg?.fixUrl)?.short||'';
 const displayEnvironment=environment=>environment?.clusterId?clusterDisplayName(environment.clusterId,environment.clusterName||'Recorded environment'):(environment?.clusterName||'Manually described environment');
-function syncSummary(){issuePackageSummaries.value=packages.value.map(pkg=>({id:pkg.id,title:pkg.title,status:pkg.status,issueUrl:pkg.issueUrl,fixUrl:pkg.fixUrl,fixTitle:pkg.fixTitle,updatedAt:pkg.updatedAt,sessions:pkg.sessions||[],cases:pkg.cases||[]}));}
+function syncSummary(){issuePackageSummaries.value=packages.value.map(pkg=>({id:pkg.id,revision:pkg.revision,title:pkg.title,status:pkg.status,issueUrl:pkg.issueUrl,fixUrl:pkg.fixUrl,fixTitle:pkg.fixTitle,updatedAt:pkg.updatedAt,sessions:pkg.sessions||[],cases:pkg.cases||[]}));}
 function install(pkg,{resetDraft=false}={}){const index=packages.value.findIndex(item=>item.id===pkg.id);if(index<0)packages.value.unshift(pkg);else packages.value.splice(index,1,pkg);if(resetDraft||!drafts[pkg.id])drafts[pkg.id]=editable(pkg);syncSummary();}
 async function request(action,fields={}){const controller=new AbortController();controllers.add(controller);const timer=setTimeout(()=>controller.abort(),90000);try{const response=await apiFetch('/api/issue-packages',action?{method:'POST',body:JSON.stringify({action,...fields}),signal:controller.signal}:{signal:controller.signal});if(!response.ok){const failure=new Error(await response.text());failure.status=response.status;throw failure;}return await response.json();}catch(err){if(err.name==='AbortError')throw new Error('This request took too long. Your saved package is still available. Refresh before retrying a change.');throw err;}finally{clearTimeout(timer);controllers.delete(controller);}}
 const writingStates=reactive({}),writingLoaded=reactive({}),writingBases=reactive({}),writingRecovered=reactive({}),heldObservations=reactive({});
@@ -276,7 +285,7 @@ async function refresh(){
   });
   loading.value=false;consumeIntent();
 }
-function choosePackage(id,force=false){if(!pending.value||force)repositoryOnboarding.cancel();searchBaselineMatch.value=null;logCaptureOpen.value=false;composerOpen.value=false;focusWriting.value=false;copiedPlan.value='';copySessionId.value='';if(pending.value&&!force)return;librarySharing.value='';selectedId.value=id;if(current.value&&!drafts[id])drafts[id]=editable(current.value);selectedCaseId.value=draft.value?.cases[0]?.id||'';selectedSessionId.value=sessions.value[0]?.id||'';sessionCaseId.value=session.value?.cases[0]?.id||'';view.value='overview';newOpen.value=false;startOpen.value=false;finishOpen.value=false;evidenceOpen.value=false;confirmation.value=null;error.value='';notice.value='';return loadWriting(id);}
+function choosePackage(id,force=false){if(pending.value&&!force)return;blankCase.value=null;searchBaselineMatch.value=null;logCaptureOpen.value=false;composerOpen.value=false;focusWriting.value=false;copiedPlan.value='';copySessionId.value='';librarySharing.value='';selectedId.value=id;if(current.value&&!drafts[id])drafts[id]=editable(current.value);selectedCaseId.value=draft.value?.cases[0]?.id||'';selectedSessionId.value=sessions.value[0]?.id||'';sessionCaseId.value=session.value?.cases[0]?.id||'';view.value='overview';newOpen.value=false;startOpen.value=false;finishOpen.value=false;evidenceOpen.value=false;confirmation.value=null;error.value='';notice.value='';return loadWriting(id);}
 async function openSearchPlan({packageId,caseId,sessionId,sourceId}){
   if(pending.value)return;
   if(!packages.value.some(pkg=>pkg.id===packageId)){error.value='This plan is no longer in the library. Refresh saved packages and search again.';return;}
@@ -304,47 +313,120 @@ async function importSearchRepo({packageId,gitPath,repository,gitBranch}){
   if(!result.package?.id){error.value='The imported plan response was incomplete. Refresh saved packages before trying again.';return;}
   planFilesChanged(result);importedPlan(result.package);
 }
-async function openNew(issue={}){
-  if(pending.value)return;
+function openNew(issue={}){
+  if(pending.value||!packageWorkspaceActive.value)return;
   const initial={title:issue.title||'',issueUrl:issue.url||'',issueTitle:issue.title||'',fixUrl:'',fixTitle:'',summary:issue.body||''};
-  const allowed=await repositoryOnboarding.begin({key:`new:${++creationAttempt}`,packageId:'',contextTitle:initial.title});
-  if(!allowed||disposed||!repositoryWorkspaceActive.value)return;
   Object.assign(createDraft,initial);librarySharing.value='';newOpen.value=true;
   nextTick(()=>newTitle.value?.focus({preventScroll:true}));
 }
-async function createPackage(){await perform('create',async()=>{const result=await request('create',createDraft);install(result.package);packageLibrary.value.unfiled.push(result.package.id);query.value='';statusFilter.value='';clusterFilter.value='';repositoryOnboarding.allow(`plan:${result.package.id}`);choosePackage(result.package.id,true);notice.value='Package created. Start shaping the test plan.';view.value='plan';});}
-async function savePlan(){const problem=packagePlanProblem(draft.value);if(problem){error.value=problem.message;if(problem.caseId){view.value='plan';composerOpen.value=false;selectedCaseId.value=problem.caseId;}return;}if(staleDrafts[selectedId.value]){error.value='Review the newer saved version before replacing it with this draft.';return;}await perform('save',async()=>{const id=current.value.id;await persistWriting(id);if(staleDrafts[id])throw new Error('The saved plan changed while recovering your writing. Review it before saving.');await applyPendingSessionCases(id);const result=await request('update',{id:current.value.id,revision:current.value.revision,...packageCopy(draft.value)});install(result.package,{resetDraft:true});writingBases[id]=result.currentPlanFingerprint;staleDrafts[id]=false;await persistWriting(id);writingRecovered[id]=false;notice.value='Plan saved.';try{const files=await request('plan-folder',{id,revision:result.package.revision,environment:{clusterId:planClusters[id]||''}});if(files.folder?.warning)notice.value=`Plan saved. ${files.folder.warning}`;}catch(err){notice.value=`Plan saved. Markdown files need attention: ${err.message}`;}});}
-async function openComposer(){
-  const id=selectedId.value;
-  if(pending.value||!draft.value||!writingLoaded[id]||!repositoryWorkspaceActive.value)return;
-  if(!draft.value.cases.length){
-    composerOpen.value=false;
-    const allowed=await repositoryOnboarding.begin({key:`plan:${id}`,packageId:id,contextTitle:current.value?.title||''});
-    if(!allowed||disposed||selectedId.value!==id||view.value!=='plan'||!repositoryWorkspaceActive.value)return;
+async function createPackage(){await perform('create',async()=>{const result=await request('create',createDraft);install(result.package);packageLibrary.value.unfiled.push(result.package.id);query.value='';statusFilter.value='';clusterFilter.value='';choosePackage(result.package.id,true);notice.value='Package created. Start shaping the test plan.';view.value='plan';});}
+async function savePlan(){
+  const problem=packagePlanProblem(draft.value);
+  if(problem){
+    error.value=problem.message;
+    if(problem.caseId){
+      view.value='plan';composerOpen.value=false;blankCase.value=null;selectedCaseId.value=problem.caseId;
+      nextTick(()=>{
+        if(selectedCase.value?.title.trim())planCaseEditor.value?.focusSteps();
+        else planCaseEditor.value?.focusTitle();
+      });
+    }
+    return;
   }
+  const id=current.value.id;
+  if(staleDrafts[id]){
+    error.value='Review the newer saved version before replacing it with this draft.';
+    return;
+  }
+  await perform('save',async()=>{
+    await persistWriting(id);
+    if(staleDrafts[id])throw new Error('The saved plan changed while recovering your writing. Review it before saving.');
+    await applyPendingSessionCases(id);
+    const result=await request('update',{id,revision:current.value.revision,...packageCopy(draft.value)});
+    install(result.package,{resetDraft:true});
+    writingBases[id]=result.currentPlanFingerprint;staleDrafts[id]=false;
+    await persistWriting(id);
+    writingRecovered[id]=false;notice.value='Plan saved.';
+    try{
+      const files=await request('plan-folder',{id,revision:result.package.revision,environment:{clusterId:planClusters[id]||''}});
+      if(files.folder?.warning)notice.value=`Plan saved. ${files.folder.warning}`;
+    }catch(err){notice.value=`Plan saved. Markdown files need attention: ${err.message}`;}
+  });
+}
+function openComposer(){
+  if(pending.value||!draft.value||!writingLoaded[selectedId.value]||!packageWorkspaceActive.value||view.value!=='plan')return;
   composerOpen.value=true;copiedPlan.value='';
 }
-function closeComposer(){composerOpen.value=false;}
-// A late setup response must not reopen creation after the user navigates away.
-watch([selectedId,view,librarySharing,newOpen],()=>repositoryOnboarding.cancel(),{flush:'sync'});
-let deferredComposerId='';
-watch([selectedId,view,()=>writingLoaded[selectedId.value],repositoryWorkspaceActive,pending],(values,previous)=>{
-  if(!repositoryWorkspaceActive.value){deferredComposerId='';repositoryOnboarding.cancel();return;}
-  const context=repositorySetup.value.context;
-  if(context?.packageId&&(context.packageId!==selectedId.value||view.value!=='plan'))repositoryOnboarding.cancel();
-  if(view.value!=='plan'){deferredComposerId='';return;}
-  const entered=values.slice(0,4).some((value,index)=>value!==previous?.[index]);
-  if(writingLoaded[selectedId.value]&&draft.value&&!draft.value.cases.length&&(entered||deferredComposerId===selectedId.value)){
-    if(pending.value)deferredComposerId=selectedId.value;
-    else {deferredComposerId='';openComposer();}
-  }
+function closeComposer(){
+  suggestedTitles.value=null;composerOpen.value=false;
+  nextTick(()=>batchTitlesButton.value?.focus());
+}
+const batchTitlesButton=ref(null);
+const assistantTarget=computed(()=>{
+  const pkg=current.value;
+  if(!pkg||!draft.value||!packageWorkspaceActive.value||newOpen.value||librarySharing.value)return null;
+  if(!['overview','plan'].includes(view.value)||pending.value||!writingLoaded[pkg.id])return null;
+  if(writingConflict.value||staleDrafts[pkg.id]||writingState.value.status==='conflict'||draft.value.cases.length>=250)return null;
+  return {id:pkg.id,title:pkg.title};
 });
-async function createCases(titles){
-  if(pending.value||!writingLoaded[selectedId.value]||!titles.length)return;
-  const cases=titles.map(title=>({id:newPackageRecordID(),title,preconditions:'',expected:'',automation:'manual',automationUrl:'',selection:[],steps:[]}));
-  draft.value.cases.push(...cases);selectedCaseId.value=cases[0].id;titleLines.value='';composerOpen.value=false;copiedPlan.value='';
-  await savePlan();
-  nextTick(()=>document.querySelector('.issue-packages .pce-title textarea')?.focus({preventScroll:true}));
+watch(assistantTarget,(target,_,onCleanup)=>{
+  if(target)onCleanup(registerAssistantPlanTarget(target,reviewAssistantTitles));
+},{immediate:true,flush:'sync'});
+watch([selectedId,view,packageWorkspaceActive],()=>{
+  if(view.value!=='plan'||!packageWorkspaceActive.value||suggestedTitles.value?.id!==selectedId.value)suggestedTitles.value=null;
+},{flush:'sync'});
+function reviewAssistantTitles(text){
+  const target=assistantTarget.value;
+  if(!target)return {ok:false,error:'Open an editable issue package to review these titles.'};
+  const lines=typeof text==='string'?parseCaseTitles(text):[];
+  if(!lines.length)return {ok:false,error:'Enter one or more case titles to review.'};
+  const existing=suggestedTitles.value?.text??titleLines.value;
+  const joined=existing+(existing&&!existing.endsWith('\n')?'\n':'')+lines.join('\n');
+  const problem=caseTitlesError(parseCaseTitles(joined),draft.value.cases.length);
+  if(problem)return {ok:false,error:problem};
+  if(new TextEncoder().encode(joined).length>128000)return {ok:false,error:'Shorten the title list before adding more cases.'};
+  view.value='plan';
+  suggestedTitles.value={id:target.id,text:joined};
+  composerOpen.value=true;
+  return {ok:true};
+}
+const canWriteCase=computed(()=>packageWorkspaceActive.value&&view.value==='plan'&&!!writingLoaded[selectedId.value]&&!pending.value);
+function newCase(title=''){
+  return {id:newPackageRecordID(),title,preconditions:'',expected:'',automation:'manual',automationUrl:'',selection:[],steps:[]};
+}
+function startCase(){
+  if(!canWriteCase.value||draft.value.cases.length>=250)return;
+  const untitled=draft.value.cases.find(item=>!item.title.trim());
+  if(untitled){blankCase.value=null;selectedCaseId.value=untitled.id;}
+  else if(!blankCase.value)blankCase.value=newCase();
+  nextTick(()=>planCaseEditor.value?.focusTitle());
+}
+watch([canWriteCase,()=>draft.value?.cases.length,composerOpen],()=>{
+  if(canWriteCase.value&&!draft.value.cases.length&&!composerOpen.value&&!blankCase.value)startCase();
+});
+function cancelBlankCase(){
+  blankCase.value=null;
+  nextTick(()=>planCaseEditor.value?.focusTitle());
+}
+function editPlanCase(item){
+  if(item.id===blankCase.value?.id){
+    draft.value.cases.push(item);
+    selectedCaseId.value=item.id;
+    blankCase.value=null;
+  }else updateCase(item);
+}
+function saveCaseShortcut(event){
+  if(event.key!=='Enter'||event.isComposing||(!event.metaKey&&!event.ctrlKey)||event.altKey||event.shiftKey)return;
+  event.preventDefault();
+  if(canWriteCase.value&&dirty.value)savePlan();
+}
+function createCases(titles){
+  if(!canWriteCase.value||!titles.length||draft.value.cases.length+titles.length>250)return;
+  const cases=titles.map(title=>newCase(title));
+  draft.value.cases.push(...cases);
+  selectedCaseId.value=cases[0].id;blankCase.value=null;suggestedTitles.value=null;titleLines.value='';composerOpen.value=false;copiedPlan.value='';
+  notice.value=(cases.length===1?'Added 1 case.':`Added ${cases.length} cases.`)+' Save plan when ready.';
+  nextTick(()=>planCaseEditor.value?.focusSteps());
 }
 async function preparePlanFiles(){
   if(pending.value||!writingLoaded[selectedId.value])return false;
@@ -388,7 +470,7 @@ function undoRemoveCase(){
     draft.value.cases.splice(Math.min(removed.index,draft.value.cases.length),0,packageCopy(removed.item));
     if(removed.sessionId){sessionCaseOrigins[selectedId.value]||={};sessionCaseOrigins[selectedId.value][removed.item.id]=removed.sessionId;}
   }
-  selectedCaseId.value=removed.item.id;composerOpen.value=false;removedCase.value=null;
+  selectedCaseId.value=removed.item.id;blankCase.value=null;composerOpen.value=false;removedCase.value=null;
 }
 function prepareSession(){logCaptureOpen.value=false;if(dirty.value){error.value='Save the plan before starting a session. The session preserves that saved revision.';return false;}Object.assign(startDraft,{baselineSessionId:'',name:`${sessions.value.length?'Validation':'Reproduction'} ${sessions.value.length+1}`,purpose:sessions.value.length?'validation':'reproduction',clusterId:planClusterId.value||suggestedClusterId.value||clusterFilter.value||sessions.value[0]?.environment?.clusterId||'',url:'',rancherVersion:'',kubernetesVersion:'',images:'',configuration:'',fixUrl:current.value.fixUrl||'',fixTitle:current.value.fixTitle||'',fixCommit:''});fixLookup.start=null;fixLookupError.start='';startOpen.value=true;view.value='sessions';return true;}
 function prepareValidation(baseline){
@@ -471,7 +553,7 @@ async function confirmAction(){const action=confirmation.value;if(!action)return
 function ask(action,fields={}){confirmation.value={action,id:current.value.id,caseId:selectedCaseId.value,...fields};}
 async function openURL(url){if(!safePackageURL(url))return;await perform('open',async()=>{const response=await apiFetch('/api/open-url',{method:'POST',body:JSON.stringify({url})});if(!response.ok)throw new Error(await response.text());});}
 function imported(pkg){install(pkg);if(!packageLibrary.value.unfiled.includes(pkg.id))packageLibrary.value.unfiled.push(pkg.id);query.value='';statusFilter.value='';clusterFilter.value='';librarySharing.value='';choosePackage(pkg.id);notice.value='Package imported as a new local copy. Nothing was run.';}
-function consumeIntent(){if(loading.value||pending.value||activeTab.value!=='packages'||!issuePackageIntent.value)return;const intent=issuePackageIntent.value;issuePackageIntent.value=null;clusterFilter.value=intent.create?'':intent.clusterId||'';suggestedClusterId.value=intent.clusterId||'';query.value='';statusFilter.value='';if(intent.create){openNew(intent.issue||{});return;}if(intent.packageId&&packages.value.some(item=>item.id===intent.packageId)){choosePackage(intent.packageId);if(intent.sessionId){selectedSessionId.value=intent.sessionId;sessionCaseId.value=session.value?.cases?.[0]?.id||'';view.value='sessions';}}}
+function consumeIntent(){if(loading.value||pending.value||activeTab.value!=='packages'||!issuePackageIntent.value)return;const intent=issuePackageIntent.value;issuePackageIntent.value=null;clusterFilter.value=intent.create?'':intent.clusterId||'';suggestedClusterId.value=intent.clusterId||'';query.value='';statusFilter.value='';if(intent.create){openNew(intent.issue||{});return;}if(intent.caseId){openSearchPlan(intent);return;}if(intent.packageId&&packages.value.some(item=>item.id===intent.packageId)){choosePackage(intent.packageId);if(intent.sessionId){selectedSessionId.value=intent.sessionId;sessionCaseId.value=session.value?.cases?.[0]?.id||'';view.value='sessions';}}}
 watch([activeTab,issuePackageIntent,pending],consumeIntent);
 watch(activeTab,(tab)=>{if(tab==='packages'&&!loading.value&&!pending.value)refresh();});
 
@@ -484,15 +566,12 @@ watch(()=>evidenceDraft.kind,()=>{sourceKey.value='';evidenceDraft.includeDataba
 watch(()=>evidenceDraft.caseId,()=>{evidenceDraft.stepId='';});
 function beforeUnload(event){if(Object.values(writingStates).some(state=>state.hasPending||state.status==='error'||state.status==='conflict')){event.preventDefault();event.returnValue='';}}
 onMounted(()=>{window.addEventListener('keydown',exitFocusOnEscape);window.addEventListener('beforeunload',beforeUnload);document.addEventListener('visibilitychange',flushWritingOnHide);refresh();});
-onBeforeUnmount(()=>{window.removeEventListener('keydown',exitFocusOnEscape);repositoryOnboarding.dispose();disposed=true;writingController.dispose();document.removeEventListener('visibilitychange',flushWritingOnHide);clearTimeout(environmentPreviewTimer);for(const controller of controllers)controller.abort();window.removeEventListener('beforeunload',beforeUnload);});
+onBeforeUnmount(()=>{window.removeEventListener('keydown',exitFocusOnEscape);disposed=true;writingController.dispose();document.removeEventListener('visibilitychange',flushWritingOnHide);clearTimeout(environmentPreviewTimer);for(const controller of controllers)controller.abort();window.removeEventListener('beforeunload',beforeUnload);});
 </script>
 <template>
 <section class="issue-packages" :class="{'tp-focused':focusWriting}" aria-label="Issue Packages">
   <button v-if="issuePackageReturn" type="button" class="tp-link" @click="setActivePanelTab('my-work')"><Icon name="arrow-left"/>Back to {{issuePackageReturn.name}} · release issues</button>
   <header class="tp-hero"><div><span class="tp-eyebrow"><Icon name="boxes"/>ISSUE LIBRARY</span><h2>Issue Packages<span>.</span></h2><p>Test plans, sessions, and evidence.</p></div><div class="tp-hero-counts"><span><strong>{{packages.length}}</strong> packages</span><span><strong>{{activeSessionCount}}</strong> active sessions</span></div></header>
-  <RepositoryOnboarding v-if="repositoryWorkspaceActive&&repositorySetup.phase==='onboarding'" :key="repositorySetup.context.key" :request="request" :package-id="repositorySetup.context.packageId" :context-title="repositorySetup.context.contextTitle" @complete="repositoryOnboarding.complete()"/>
-  <div v-if="repositoryWorkspaceActive&&repositorySetup.phase==='checking'" class="tp-notice" role="status"><Icon name="clock"/><span>Checking your test-plan repository setup…</span><button type="button" @click="repositoryOnboarding.complete()">Skip for now</button></div>
-  <div v-if="repositoryWorkspaceActive&&repositorySetup.phase==='error'" class="tp-notice tp-error" role="alert"><Icon name="signal"/><span>Repository setup couldn’t be checked. {{repositorySetup.error}}</span><button type="button" @click="repositoryOnboarding.retry()">Try again</button><button type="button" @click="repositoryOnboarding.complete()">Skip for now</button></div>
   <div v-if="error" class="tp-notice tp-error" role="alert"><Icon name="signal"/><span>{{error}}</span><button type="button" aria-label="Dismiss error" @click="error=''"><Icon name="close"/></button></div>
   <div v-if="notice" class="tp-notice" role="status"><Icon name="check"/><span>{{notice}}</span><button type="button" aria-label="Dismiss message" @click="notice=''"><Icon name="close"/></button></div>
   <form v-if="bulkExport" class="tp-notice tp-bulk-export" @submit.prevent="exportOrganization"><div><strong>Export {{bulkExport.bucketId?(packageLibrary.buckets.find(b=>b.id===bulkExport.bucketId)?.name||'Unfiled'):'the whole library'}}</strong><p>Ordered ZIP with portable packages, Markdown reports, and a library index. Only saved work is included. Unzip to import individual packages.</p><label class="tp-check"><input v-model="bulkExport.includeNotes" type="checkbox" :disabled="!!pending"/>Include private package notes</label><label class="tp-check"><input v-model="bulkExport.includeEvidence" type="checkbox" :disabled="!!pending"/>Include copied logs and databases · review sensitive content before sharing</label><div class="tp-actions"><button type="submit" class="tp-primary" :disabled="!!pending">{{pending==='bulk-export'?'Exporting…':'Export to Downloads'}}</button><button type="button" :disabled="!!pending" @click="bulkExport=null">Cancel</button></div></div></form><div class="tp-workspace" :class="{'tp-list-mode':!selectedId&&!newOpen&&!librarySharing}">
@@ -500,7 +579,7 @@ onBeforeUnmount(()=>{window.removeEventListener('keydown',exitFocusOnEscape);rep
       <div class="tp-library-list"><p v-if="loading" class="tp-library-empty">Opening your library…</p><PlanSearch v-if="!loading&&query.trim()" :key="searchRevision" :query="query" :request="request" :disabled="!!pending" @open-plan="openSearchPlan" @open-history="openSearchHistory" @import-repo="importSearchRepo"/><p v-if="!loading&&!query.trim()&&packages.length&&!filtered.length" class="tp-library-empty">No packages match this filter.</p><PackageLibrary v-if="!loading&&!query.trim()" :library="packageLibrary" :packages="packages" :visible="filtered" :selected-id="newOpen?'':selectedId" :busy="!!pending" @select="choosePackage" @save="saveOrganization" @export="prepareBulkExport"/></div><div class="tp-library-tools"><button type="button" class="tp-link" :disabled="!!pending" @click="librarySharing='bundle';newOpen=false"><Icon name="upload"/>Import a package</button><button type="button" class="tp-link" :disabled="!!pending" @click="librarySharing='archive';newOpen=false"><Icon name="lock"/>Open private archive</button></div><footer><Icon name="lock"/><span>Personal library · saved on this computer</span></footer>
     </aside>
     <main v-if="selectedId||newOpen||librarySharing" class="tp-main"><button type="button" class="tp-link tp-back-list" :disabled="!!pending" @click="selectedId='';newOpen=false;librarySharing=''">← All issue packages</button>
-      <div v-if="librarySharing" class="tp-content"><button type="button" class="tp-link" @click="librarySharing=''"><Icon name="arrow-left"/>Back to package</button><Sharing :key="librarySharing" :initial-mode="librarySharing" @imported="imported"/></div><form v-else-if="newOpen" class="tp-create" @submit.prevent="createPackage"><div class="tp-create-emblem"><Icon name="boxes"/></div><span class="tp-eyebrow">MAKE ROOM FOR AN INVESTIGATION</span><h3>What are you working on?</h3><p>Start with a question. Cases and notes can take shape before an environment or fix is ready.</p><label>Package name<input ref="newTitle" v-model="createDraft.title" maxlength="200" required placeholder="Project visibility after a role change" :disabled="!!pending"/></label><label>GitHub issue <span>optional</span><input v-model="createDraft.issueUrl" @input="createDraft.issueTitle=''" type="url" placeholder="https://github.com/rancher/rancher/issues/…" :disabled="!!pending"/></label><label>Fix pull request <span>optional</span><input v-model="createDraft.fixUrl" type="url" placeholder="https://github.com/rancher/rancher/pull/…" :disabled="!!pending"/></label><label>{{createDraft.issueTitle?'Issue context · editable':'What should this establish?'}}<textarea v-model="createDraft.summary" rows="5" placeholder="Describe the issue, the expected behavior, and what you want to learn." :disabled="!!pending"/></label><div class="tp-actions"><button type="submit" class="tp-primary" :disabled="!!pending||!createDraft.title.trim()"><Icon name="plus"/>{{pending==='create'?'Creating…':'Create package'}}</button><button type="button" :disabled="!!pending" @click="newOpen=false">Cancel</button></div><p class="tp-hint">No tests run and no GitHub content changes when you create a package.</p></form>
+      <div v-if="librarySharing" class="tp-content"><Sharing :key="librarySharing" :initial-mode="librarySharing" @imported="imported"/></div><form v-else-if="newOpen" class="tp-create" @submit.prevent="createPackage"><div class="tp-create-emblem"><Icon name="boxes"/></div><span class="tp-eyebrow">MAKE ROOM FOR AN INVESTIGATION</span><h3>What are you working on?</h3><p>Start with a question. Cases and notes can take shape before an environment or fix is ready.</p><label>Package name<input ref="newTitle" v-model="createDraft.title" maxlength="200" required placeholder="Project visibility after a role change" :disabled="!!pending"/></label><label>GitHub issue <span>optional</span><input v-model="createDraft.issueUrl" @input="createDraft.issueTitle=''" type="url" placeholder="https://github.com/rancher/rancher/issues/…" :disabled="!!pending"/></label><label>Fix pull request <span>optional</span><input v-model="createDraft.fixUrl" type="url" placeholder="https://github.com/rancher/rancher/pull/…" :disabled="!!pending"/></label><label>{{createDraft.issueTitle?'Issue context · editable':'What should this establish?'}}<textarea v-model="createDraft.summary" rows="5" placeholder="Describe the issue, the expected behavior, and what you want to learn." :disabled="!!pending"/></label><div class="tp-actions"><button type="submit" class="tp-primary" :disabled="!!pending||!createDraft.title.trim()"><Icon name="plus"/>{{pending==='create'?'Creating…':'Create package'}}</button><button type="button" :disabled="!!pending" @click="newOpen=false">Cancel</button></div><p class="tp-hint">No tests run and no GitHub content changes when you create a package.</p></form>
       <div v-else-if="current&&!writingLoaded[current.id]" class="tp-content tp-empty" role="status"><Icon name="clock"/><h4>Opening your writing workspace…</h4><p>Checking for unfinished cases and observations.</p><button v-if="writingState.status==='error'" type="button" @click="loadWriting(current.id,true)">Retry draft recovery</button></div>
       <template v-else-if="current&&draft">
         <header class="tp-package-heading"><div><span class="tp-eyebrow">{{current.issueUrl?'ISSUE INVESTIGATION':'PERSONAL ISSUE PACKAGE'}}<span class="tp-status" :data-status="current.status">{{packageStatus(current.status)}}</span></span><h3>{{current.title}}</h3><button v-if="current.issueUrl" type="button" class="tp-link tp-issue" @click="openURL(current.issueUrl)">{{current.issueTitle||current.issueUrl}}<Icon name="external"/></button><IssueReadiness v-if="current.issueUrl" :issue-url="current.issueUrl" compact/><p v-else class="tp-hint">Created {{packageDate(current.createdAt)}} · {{current.cases.length}} cases · {{sessions.length}} sessions</p><button v-if="current.fixUrl" type="button" class="tp-link tp-issue tp-fix" @click="openURL(current.fixUrl)"><Icon name="branch"/>Fix: {{current.fixTitle||current.fixUrl}}<Icon name="external"/></button></div><button type="button" class="tp-primary" :disabled="!!pending||!current.cases.length||dirty" :title="dirty?'Save the plan before starting a session':''" @click="prepareSession"><Icon name="play"/>Start session</button></header>
@@ -513,24 +592,33 @@ onBeforeUnmount(()=>{window.removeEventListener('keydown',exitFocusOnEscape);rep
         <div v-if="view==='overview'" class="tp-overview tp-content"><div class="tp-overview-main"><span class="tp-eyebrow">THE QUESTION & THE CONTEXT</span><label class="tp-name-label">Package name<input v-model="draft.title" maxlength="200" :disabled="!!pending"/></label><div class="tp-two-fields"><label>QA status<select v-model="draft.status" :disabled="!!pending"><option v-for="status in PACKAGE_STATUSES" :key="status.id" :value="status.id">{{status.label}}</option></select></label><label>GitHub issue<input v-model="draft.issueUrl" @input="draft.issueTitle=''" type="url" placeholder="https://github.com/…" :disabled="!!pending"/></label></div><div class="tp-two-fields"><label>Fix pull request <span>optional</span><input id="issuePackageFix" v-model="draft.fixUrl" @input="draft.fixTitle=''" type="url" placeholder="https://github.com/…/pull/…" :disabled="!!pending"/></label><label>Fix label <span>optional</span><input v-model="draft.fixTitle" maxlength="500" placeholder="What the change is meant to do" :disabled="!!pending"/></label></div><div class="tp-fix-tools"><button type="button" class="tp-link" :disabled="!!pending||!pullRequestReference(draft.fixUrl)" @click="lookupFix('overview')"><Icon name="search"/>{{pending==='fix-lookup'?'Looking up…':'Look up on GitHub'}}</button><span class="tp-hint">An explicit read of the pull request through your Test Lab GitHub connection. Nothing is saved until you save the plan.</span></div><p v-if="fixLookupError.overview" class="tp-notice tp-error" role="alert"><Icon name="signal"/><span>{{fixLookupError.overview}}</span><button v-if="fixLookupNeedsConnection(fixLookupError.overview)" type="button" class="tp-link" @click="connectGitHub">Manage GitHub connection</button></p><div v-if="fixLookup.overview" class="tp-fix-readout"><Icon name="branch"/><div><strong>{{fixLookup.overview.label}}</strong><p>{{fixLookupState(fixLookup.overview)}} · {{fixLookup.overview.headRef}} → {{fixLookup.overview.baseRef}} · head {{fixLookup.overview.headSha.slice(0,10)}}<span v-if="fixLookup.overview.mergeSha"> · merged as {{fixLookup.overview.mergeSha.slice(0,10)}}</span></p><p v-if="fixLookup.overview.issues.length" class="tp-fix-issues">Closes <button v-for="issue in fixLookup.overview.issues" :key="issue" type="button" class="tp-link" :disabled="!!pending||draft.issueUrl===issue" @click="useLookupIssue(issue)">{{issue.split('/').slice(-3).join('/')}}{{draft.issueUrl===issue?' · linked':''}}</button></p><div class="tp-fix-readout-actions"><button v-if="draft.fixTitle!==fixLookup.overview.label" type="button" class="tp-link" :disabled="!!pending" @click="draft.fixTitle=fixLookup.overview.label">Use as fix label</button><small>Fetched {{packageDate(fixLookup.overview.fetchedAt,true)}}. Pull request state can change later; only the label and links you save are kept.</small></div></div></div><label>Investigation brief<textarea v-model="draft.summary" rows="6" placeholder="What’s happening? What should happen? What needs to be verified?" :disabled="!!pending"/></label><div class="tp-notes-heading"><label for="issuePackageNotes">Working notes</label><span><Icon name="lock"/>Private by default</span></div><textarea id="issuePackageNotes" v-model="draft.notes" rows="7" placeholder="Developer conversations, questions, observations, links, and the next thing to try…" :disabled="!!pending"/><p class="tp-hint">Notes stay out of reports and exports unless you explicitly include them. Keep passwords and tokens out of the package.</p><button type="button" class="tp-primary" :disabled="!!pending||!dirty" @click="savePlan"><Icon name="check"/>Save plan</button></div><aside class="tp-overview-aside"><div v-if="journey" class="tp-journey" aria-label="Investigation progress"><span class="tp-eyebrow">WHERE THIS STANDS</span><ol><li v-for="stage in journey.stages" :key="stage.id" :data-state="stage.state"><span class="tp-journey-dot" aria-hidden="true"></span><span><strong>{{stage.label}}<em>{{JOURNEY_STATE_LABELS[stage.state]}}</em></strong><small>{{stage.detail}}</small></span></li></ol><p>{{journey.next}}</p><button type="button" class="tp-link" :disabled="!!pending" @click="followJourney">{{journeyLabel}}<Icon name="arrow"/></button><small class="tp-journey-note">Derived from saved sessions. Package status and case outcomes stay yours to set.</small></div><div class="tp-session-glance"><h4>Latest sessions</h4><p v-if="!sessions.length" class="tp-hint">No recorded attempts yet.</p><button v-for="item in sessions.slice(0,4)" :key="item.id" type="button" :disabled="!!pending" @click="chooseSession(item.id);view='sessions'"><span class="tp-session-dot" :data-state="item.status"></span><span><strong>{{item.name}}</strong><small>{{item.status==='active'?'In progress':formatFinding(item.finding)}} · {{packageDate(item.startedAt)}}</small></span><Icon name="arrow"/></button></div><div class="tp-delete-package"><button type="button" class="tp-danger-link" :disabled="!!pending" @click="ask('delete',{title:'Delete this local issue package?',message:'Deletes this package, its sessions, and package-owned evidence from this computer. Lab source records and any GitHub backup stay in place.',button:'Delete local package'})"><Icon name="trash"/>Delete package…</button></div></aside></div>
         <section v-else-if="view==='plan'" class="tp-writing-plan" aria-label="Test plan editor">
           <header class="tp-writing-toolbar">
-            <div><span class="tp-eyebrow">TEST PLAN</span><span class="tp-writing-caption">{{draft.cases.length?`${draft.cases.length} cases · add the details as you go`:'A little space to think through the test.'}}</span></div>
-            <div class="tp-writing-tools"><span class="tp-writing-save" role="status">{{writingLabel}}</span><button v-if="dirty" type="button" class="tp-link" :disabled="!!pending||!writingLoaded[current.id]" @click="savePlan">Save plan</button><button type="button" class="tp-link" :aria-pressed="focusWriting" @click="focusWriting=!focusWriting">{{focusWriting?'Exit focus':'Focus'}}</button><button v-if="draft.cases.length" type="button" class="tp-primary" :disabled="!!pending||!writingLoaded[current.id]||!!titleLines.trim()" @click="copyPlanMarkdown"><Icon name="copy"/>{{pending==='copy-plan'?'Copying…':'Copy Markdown for GitHub'}}</button></div>
+            <div><span class="tp-eyebrow">TEST PLAN</span><span class="tp-writing-caption">{{draft.cases.length === 1 ? '1 case' : draft.cases.length + ' cases'}}</span></div>
+            <div class="tp-writing-tools">
+              <span class="tp-writing-save" role="status">{{writingLabel}}</span>
+              <button v-if="blankCase&&draft.cases.length" type="button" class="tp-link" @click="cancelBlankCase">Cancel new case</button>
+              <button v-else-if="draft.cases.length" type="button" class="tp-link" :disabled="!canWriteCase||draft.cases.length>=250" @click="startCase"><Icon name="plus"/>Add case</button>
+              <button ref="batchTitlesButton" type="button" class="tp-link" :disabled="!canWriteCase||draft.cases.length>=250" @click="openComposer">{{titleLines.trim()?'Resume title list':'Paste case titles'}}</button>
+              <button type="button" class="tp-link" :aria-pressed="focusWriting" @click="focusWriting=!focusWriting">{{focusWriting?'Exit focus':'Focus'}}</button>
+              <button type="button" class="tp-primary" :disabled="!dirty||!canWriteCase" aria-keyshortcuts="Control+Enter Meta+Enter" title="Save plan (Ctrl or ⌘ + Enter in a case)" @click="savePlan">Save plan</button>
+            </div>
           </header>
-          <PlanEnvironment v-model="planClusterId" :request="request" :disabled="!!pending||!writingLoaded[current.id]" :sessions="sessions" v-model:session-id="copySessionId"/>
-          <PlanStorage :package-id="current.id" :revision="current.revision" :writing-key="JSON.stringify(draft)+titleLines+planClusterId" :request="planStorageRequest" :before-sync="preparePlanFiles" :disabled="!!pending||!writingLoaded[current.id]" @imported="importedPlan" @changed="planFilesChanged"/>
           <div v-if="removedCase?.packageId===current.id" class="tp-plan-undo" role="status"><span>Removed “{{removedCase.item.title}}” from the plan.</span><button type="button" class="tp-link" :disabled="!!pending||draft.cases.length>=250" @click="undoRemoveCase">Undo</button><button type="button" class="tp-icon-button" aria-label="Dismiss removed case message" @click="removedCase=null"><Icon name="close"/></button></div>
-          <div class="tp-plan" :class="{'tp-plan-empty':!draft.cases.length}">
-            <aside v-if="draft.cases.length" class="tp-case-nav" aria-label="Test cases">
+          <div class="tp-plan" :class="{'tp-plan-empty':!showCaseList}">
+            <aside v-if="showCaseList" class="tp-case-nav" aria-label="Test cases">
               <header><span class="tp-eyebrow">YOUR CASES</span><span class="tp-case-count">{{draft.cases.length}}</span></header>
-              <button v-for="(item,index) in draft.cases" :key="item.id" type="button" class="tp-case-item" :class="{selected:!composerOpen&&selectedCaseId===item.id}" :aria-current="!composerOpen&&selectedCaseId===item.id?'true':undefined" :disabled="!!pending" @click="selectedCaseId=item.id;composerOpen=false"><span>{{String(index+1).padStart(2,'0')}}</span><span><strong>{{item.title||'Untitled case'}}</strong><small>{{item.steps.length?`${item.steps.length} steps`:'Ready when you are'}}</small></span></button>
-              <button type="button" class="tp-link" :disabled="!!pending||draft.cases.length>=250" @click="openComposer"><Icon name="plus"/>{{titleLines.trim()?'Continue writing titles':'Write more cases'}}</button>
+              <button v-for="(item,index) in draft.cases" :key="item.id" type="button" class="tp-case-item" :class="{selected:!blankCase&&!composerOpen&&selectedCaseId===item.id}" :aria-current="!blankCase&&!composerOpen&&selectedCaseId===item.id?'true':undefined" :disabled="!!pending" @click="selectedCaseId=item.id;blankCase=null;composerOpen=false"><span>{{String(index+1).padStart(2,'0')}}</span><span><strong>{{item.title||'Untitled case'}}</strong><small>{{item.steps.length?`${item.steps.length} steps`:'Ready when you are'}}</small></span></button>
             </aside>
             <div class="tp-case-canvas">
-              <TitleComposer v-if="composingTitles" :key="current.id" v-model="titleLines" :existing-count="draft.cases.length" :package-title="current.title" :save-status="writingLabel" :save-error="error||writingState.error" :disabled="!!pending||!writingLoaded[current.id]" @create="createCases" @cancel="closeComposer"/>
-              <CaseEditor v-if="!composingTitles&&selectedCase" :key="selectedCase.id" :model-value="selectedCase" :number="draft.cases.findIndex(item=>item.id===selectedCase.id)+1" :disabled="!!pending||!writingLoaded[current.id]" @update:model-value="updateCase" @remove="removeCase(selectedCase.id)"/>
-              <div v-else-if="!composingTitles" class="tp-empty tp-empty-plan"><h4>Start with the titles.</h4><p>Write a few cases now. Add the details as you test.</p><button type="button" class="tp-primary" :disabled="!!pending" @click="openComposer">{{titleLines.trim()?'Continue writing titles':'Write test case titles'}}</button></div>
+              <TitleComposer v-if="composingTitles" :key="current.id" v-model="composerLines" :reviewing-suggestions="!!suggestedTitles" :existing-count="draft.cases.length" :package-title="current.title" :save-status="writingLabel" :save-error="error||writingState.error" :disabled="!!pending||!writingLoaded[current.id]" @create="createCases" @cancel="closeComposer"/>
+              <div v-if="!composingTitles&&editingCase" @keydown="saveCaseShortcut">
+                <CaseEditor ref="planCaseEditor" :key="editingCase.id" :model-value="editingCase" :number="blankCase?draft.cases.length+1:draft.cases.findIndex(item=>item.id===editingCase.id)+1" :disabled="!canWriteCase" :removable="!blankCase" plan-writing @update:model-value="editPlanCase" @remove="removeCase(editingCase.id)"/>
+              </div>
+              <p v-else-if="!composingTitles&&!writingLoaded[current.id]" class="tp-writing-save" role="status">Opening your writing draft…</p>
             </div>
           </div>
+          <PlanEnvironment v-model="planClusterId" :request="request" :disabled="!!pending||!writingLoaded[current.id]" :sessions="sessions" v-model:session-id="copySessionId"/>
+          <PlanStorage :package-id="current.id" :revision="current.revision" :writing-key="JSON.stringify(draft)+titleLines+planClusterId" :request="planStorageRequest" :before-sync="preparePlanFiles" :disabled="!!pending||!writingLoaded[current.id]" @imported="importedPlan" @changed="planFilesChanged"/>
+          <button v-if="draft.cases.length" type="button" class="tp-link tp-copy-plan" :disabled="!canWriteCase||!!titleLines.trim()" @click="copyPlanMarkdown"><Icon name="copy"/>{{pending==='copy-plan'?'Copying…':'Copy Markdown for GitHub'}}</button>
           <details v-if="copiedPlan" class="tp-markdown-copy" :open="!!error"><summary>Markdown ready for GitHub</summary><textarea :value="copiedPlan" readonly rows="20" aria-label="Test plan Markdown" @focus="$event.target.select()"/></details>
         </section>
         <div v-else-if="view==='sessions'" class="tp-sessions tp-content">
@@ -577,5 +665,5 @@ onBeforeUnmount(()=>{window.removeEventListener('keydown',exitFocusOnEscape);rep
 <style scoped>.issue-packages .tp-hero h2{font-size:28px}.issue-packages .tp-hero{padding:14px 20px;border-radius:10px}.issue-packages .tp-hero-counts strong{font-size:24px}</style>
 
 <style scoped>
-.tp-plan-undo{display:flex;align-items:center;gap:14px;margin:12px 28px 0;padding:10px 14px;border:1px solid var(--runway-border);border-radius:8px;color:var(--runway-muted);font-size:11px}.tp-plan-undo>span{flex:1;overflow-wrap:anywhere}.tp-plan-undo button{font-size:11px}.tp-writing-toolbar{display:flex;align-items:center;justify-content:space-between;gap:20px;padding:22px 28px 10px}.tp-writing-toolbar>div:first-child{display:grid;gap:8px}.tp-writing-caption{font-size:11px;color:var(--runway-muted)}.tp-writing-tools{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:12px}.tp-writing-tools button{font-size:11px}.tp-writing-save{font-size:10px;color:var(--runway-muted)}.tp-case-count{font:10px ui-monospace,monospace;color:var(--runway-muted)}.tp-writing-plan .tp-plan{min-height:620px}.tp-writing-plan .tp-plan-empty{display:block}.tp-writing-plan .tp-case-nav{background:transparent;padding-top:25px}.tp-writing-plan .tp-case-item{padding:14px 10px}.tp-writing-plan .tp-case-item strong{font-weight:500;line-height:1.7}.tp-writing-plan .tp-case-item small{font-size:10px;margin-top:3px}.tp-writing-plan .tp-case-canvas{padding:40px clamp(24px,4vw,65px) 64px;min-width:0}.tp-markdown-copy{margin:24px 28px;font-size:12px;color:var(--runway-muted)}.tp-markdown-copy summary{cursor:pointer;margin-bottom:15px}.tp-markdown-copy textarea{font:11px/1.8 ui-monospace,monospace}.issue-packages.tp-focused{position:fixed;inset:0;z-index:200;background:var(--runway-soft);overflow:auto;padding:0 24px 40px;overscroll-behavior:contain}.tp-focused>.tp-hero,.tp-focused>.tp-link,.tp-focused .tp-back-list,.tp-focused .tp-package-heading,.tp-focused .tp-view-nav{display:none}.tp-focused .tp-workspace{max-width:1200px;margin:20px auto;border:0;box-shadow:none}.tp-focused .tp-writing-toolbar{padding-top:25px}.tp-focused .tp-writing-plan .tp-case-canvas{padding-top:55px}.tp-focused .tp-writing-plan .tp-plan{min-height:calc(100vh - 190px)}@media(max-width:1050px){.tp-writing-toolbar{align-items:flex-start;flex-wrap:wrap}.tp-writing-tools{justify-content:flex-start}.tp-writing-save{display:none}}@media(max-width:650px){.tp-writing-toolbar{padding:20px 20px 8px}.tp-writing-plan .tp-case-canvas{padding:30px 20px 45px}.tp-writing-tools{gap:9px}.issue-packages.tp-focused{padding:0}.tp-focused .tp-workspace{margin:0}.tp-writing-plan .tp-plan{min-height:0}.tp-writing-plan .tp-case-nav{padding:12px}.tp-markdown-copy{margin:20px}}
+.tp-copy-plan{margin:12px 28px 18px}.tp-plan-undo{display:flex;align-items:center;gap:14px;margin:12px 28px 0;padding:10px 14px;border:1px solid var(--runway-border);border-radius:8px;color:var(--runway-muted);font-size:11px}.tp-plan-undo>span{flex:1;overflow-wrap:anywhere}.tp-plan-undo button{font-size:11px}.tp-writing-toolbar{display:flex;align-items:center;justify-content:space-between;gap:20px;padding:22px 28px 10px}.tp-writing-toolbar>div:first-child{display:grid;gap:8px}.tp-writing-caption{font-size:11px;color:var(--runway-muted)}.tp-writing-tools{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:12px}.tp-writing-tools button{font-size:11px}.tp-writing-save{font-size:10px;color:var(--runway-muted)}.tp-case-count{font:10px ui-monospace,monospace;color:var(--runway-muted)}.tp-writing-plan .tp-plan{min-height:620px}.tp-writing-plan .tp-plan-empty{display:block}.tp-writing-plan .tp-case-nav{background:transparent;padding-top:25px}.tp-writing-plan .tp-case-item{padding:14px 10px}.tp-writing-plan .tp-case-item strong{font-weight:500;line-height:1.7}.tp-writing-plan .tp-case-item small{font-size:10px;margin-top:3px}.tp-writing-plan .tp-case-canvas{padding:40px clamp(24px,4vw,65px) 64px;min-width:0}.tp-markdown-copy{margin:24px 28px;font-size:12px;color:var(--runway-muted)}.tp-markdown-copy summary{cursor:pointer;margin-bottom:15px}.tp-markdown-copy textarea{font:11px/1.8 ui-monospace,monospace}.issue-packages.tp-focused{position:fixed;inset:0;z-index:200;background:var(--runway-soft);overflow:auto;padding:0 24px 40px;overscroll-behavior:contain}.tp-focused>.tp-hero,.tp-focused>.tp-link,.tp-focused .tp-back-list,.tp-focused .tp-package-heading,.tp-focused .tp-view-nav{display:none}.tp-focused .tp-workspace{max-width:1200px;margin:20px auto;border:0;box-shadow:none}.tp-focused .tp-writing-toolbar{padding-top:25px}.tp-focused .tp-writing-plan .tp-case-canvas{padding-top:55px}.tp-focused .tp-writing-plan .tp-plan{min-height:calc(100vh - 190px)}@media(max-width:1050px){.tp-writing-toolbar{align-items:flex-start;flex-wrap:wrap}.tp-writing-tools{justify-content:flex-start}.tp-writing-save{display:none}}@media(max-width:650px){.tp-writing-toolbar{padding:20px 20px 8px}.tp-writing-plan .tp-case-canvas{padding:30px 20px 45px}.tp-writing-tools{gap:9px}.issue-packages.tp-focused{padding:0}.tp-focused .tp-workspace{margin:0}.tp-writing-plan .tp-plan{min-height:0}.tp-writing-plan .tp-case-nav{padding:12px}.tp-markdown-copy{margin:20px}}
 </style>
