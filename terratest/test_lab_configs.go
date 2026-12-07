@@ -3,13 +3,14 @@ package test
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/brudnak/ha-rancher-rke2/internal/cachelab"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/brudnak/ha-rancher-rke2/internal/buildinfo"
+	"github.com/brudnak/ha-rancher-rke2/internal/cachelab"
 	"gopkg.in/yaml.v3"
 )
 
@@ -40,7 +41,7 @@ func (s *testLabService) configDirectory() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(base, "Rancher Runway", "Test Lab", "configs"), nil
+	return filepath.Join(base, buildinfo.DesktopName, "Test Lab", "configs"), nil
 }
 func testLabYAML(raw string) (map[string]any, error) {
 	if len(raw) > 128<<10 {

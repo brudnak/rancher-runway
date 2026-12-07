@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+
+	"github.com/brudnak/ha-rancher-rke2/internal/buildinfo"
 )
 
 const chatGPTKeychainService = "com.brudnak.rancher-runway.assistant.chatgpt"
@@ -57,7 +59,7 @@ func (s *assistantChatGPT) directory() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(root, "Rancher Runway", "Assistant", "ChatGPT"), nil
+	return filepath.Join(root, buildinfo.DesktopName, "Assistant", "ChatGPT"), nil
 }
 func (s *assistantChatGPT) index() (chatGPTIndex, error) {
 	var index chatGPTIndex

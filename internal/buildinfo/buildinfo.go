@@ -87,7 +87,7 @@ func (info Info) AppLabel() string {
 	if info.Modified {
 		modified = "*"
 	}
-	return fmt.Sprintf("Rancher Runway v%s%s · build %s", normalizeVersion(info.Version), modified, normalizeBuildNumber(info.BuildNumber))
+	return fmt.Sprintf("%s v%s%s · build %s", DesktopName, normalizeVersion(info.Version), modified, normalizeBuildNumber(info.BuildNumber))
 }
 
 func normalizeVersion(value string) string {

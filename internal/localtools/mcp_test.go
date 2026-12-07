@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+
+	"github.com/brudnak/ha-rancher-rke2/internal/buildinfo"
 )
 
 func TestMCPLauncherPreservesWorkspaceOnReconnect(t *testing.T) {
@@ -14,7 +16,7 @@ func TestMCPLauncherPreservesWorkspaceOnReconnect(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	managed := filepath.Join(config, "Rancher Runway", "workspace")
+	managed := filepath.Join(config, buildinfo.DesktopName, "workspace")
 	for _, tc := range []struct {
 		exe, root string
 		auto      bool

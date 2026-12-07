@@ -9,7 +9,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"github.com/brudnak/ha-rancher-rke2/internal/localtools"
 	"io"
 	"net/http"
 	"net/url"
@@ -19,6 +18,9 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/brudnak/ha-rancher-rke2/internal/buildinfo"
+	"github.com/brudnak/ha-rancher-rke2/internal/localtools"
 )
 
 const cacheLabHelperURL = "https://github.com/brudnak/vai-vacuum/releases/download/v1.0.0-beta/vai-vacuum"
@@ -76,15 +78,18 @@ func SourceLabel(raw string) string {
 	}
 	return u.Host + strings.TrimSuffix(strings.Split(u.Path, "/k8s/clusters/")[0], "/")
 }
+
+const cacheLabKeychainService = "com.rancher-runway.cache-lab" + buildinfo.KeychainSuffix
+
 func cacheLabKeychain(action, id, secret string) (string, error) {
 	if runtime.GOOS != "darwin" {
 		return "", fmt.Errorf("saved tokens require macOS Keychain; use a kubeconfig or session-only token")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	args := []string{"find-generic-password", "-s", "com.rancher-runway.cache-lab", "-a", id, "-w"}
+	args := []string{"find-generic-password", "-s", cacheLabKeychainService, "-a", id, "-w"}
 	if action == "delete" {
-		args = []string{"delete-generic-password", "-s", "com.rancher-runway.cache-lab", "-a", id}
+		args = []string{"delete-generic-password", "-s", cacheLabKeychainService, "-a", id}
 	}
 	if action == "write" {
 		// security's interactive input avoids exposing the password in process argv.
@@ -93,7 +98,7 @@ func cacheLabKeychain(action, id, secret string) (string, error) {
 			return "", fmt.Errorf("invalid token")
 		}
 		cmd := exec.CommandContext(ctx, "/usr/bin/security", "-i")
-		cmd.Stdin = strings.NewReader("add-generic-password -U -s com.rancher-runway.cache-lab -a " + quote(id) + " -w " + quote(secret) + "\n")
+		cmd.Stdin = strings.NewReader("add-generic-password -U -s " + cacheLabKeychainService + " -a " + quote(id) + " -w " + quote(secret) + "\n")
 		var output bytes.Buffer
 		cmd.Stdout = &output
 		cmd.Stderr = &output

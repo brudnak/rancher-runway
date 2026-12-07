@@ -11,6 +11,8 @@ import (
 	"regexp"
 	"strings"
 	"syscall"
+
+	"github.com/brudnak/ha-rancher-rke2/internal/buildinfo"
 )
 
 const (
@@ -51,7 +53,7 @@ func resolvePackagedDesktopRuntime() (string, bool, error) {
 	if err != nil {
 		return "", true, fmt.Errorf("determine user application support directory: %w", err)
 	}
-	managedRoot := filepath.Join(configRoot, "Rancher Runway")
+	managedRoot := filepath.Join(configRoot, buildinfo.DesktopName)
 	installation, err := installManagedRuntime(packagedRoot, managedRoot)
 	if err != nil {
 		return "", true, err

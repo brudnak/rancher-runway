@@ -13,6 +13,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/brudnak/ha-rancher-rke2/internal/buildinfo"
 )
 
 const assistantNoteLimit = 50
@@ -49,7 +51,7 @@ func (s assistantNotes) directory() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(base, "Rancher Runway", "Assistant"), nil
+	return filepath.Join(base, buildinfo.DesktopName, "Assistant"), nil
 }
 
 var assistantNoteID = regexp.MustCompile(`^[0-9a-f]{32}$`)

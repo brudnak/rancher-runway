@@ -1,12 +1,14 @@
 package main
 
 import (
+	"os"
+
+	"github.com/brudnak/ha-rancher-rke2/internal/buildinfo"
 	"github.com/brudnak/ha-rancher-rke2/internal/runwayagent"
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
 	"github.com/wailsapp/wails/v2/pkg/options/mac"
-	"os"
 )
 
 func main() {
@@ -22,7 +24,7 @@ func main() {
 	app := NewApp()
 
 	err := wails.Run(&options.App{
-		Title:     "Rancher Runway",
+		Title:     buildinfo.DesktopName,
 		Width:     1440,
 		Height:    1000,
 		MinWidth:  980,
@@ -32,7 +34,7 @@ func main() {
 		},
 		BackgroundColour: &options.RGBA{R: 15, G: 18, B: 24, A: 1},
 		SingleInstanceLock: &options.SingleInstanceLock{
-			UniqueId: "com.brudnak.rancher-runway",
+			UniqueId: buildinfo.DesktopBundleID,
 		},
 		Mac: &mac.Options{
 			Preferences: &mac.Preferences{

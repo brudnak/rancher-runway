@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/brudnak/ha-rancher-rke2/internal/buildinfo"
 )
 
 type MCPCommand struct {
@@ -32,7 +34,7 @@ func MCPServerCommand(executable, root string, useAppWorkspace bool) MCPCommand 
 		// A source-based app and a packaged app opened on an explicit
 		// checkout must reconnect to that checkout from an unrelated cwd.
 		config, err := os.UserConfigDir()
-		if root == "" || err == nil && filepath.Clean(root) == filepath.Join(config, "Rancher Runway", "workspace") {
+		if root == "" || err == nil && filepath.Clean(root) == filepath.Join(config, buildinfo.DesktopName, "workspace") {
 			return MCPCommand{executable, []string{"mcp"}}
 		}
 	}
@@ -66,7 +68,8 @@ func MCPServerCommand(executable, root string, useAppWorkspace bool) MCPCommand 
 }
 
 func IsPackagedMCPApp(executable string) bool {
-	if !strings.HasSuffix(executable, "/"+appExecutable) || !isExecutable(executable) {
+	const packagedExecutable = buildinfo.DesktopName + ".app/Contents/MacOS/Rancher Runway"
+	if !strings.HasSuffix(executable, "/"+packagedExecutable) || !isExecutable(executable) {
 		return false
 	}
 	marker := filepath.Join(filepath.Dir(executable), "..", "Resources", "runtime", ".rancher-runway-runtime-version")

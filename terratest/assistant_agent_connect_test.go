@@ -13,6 +13,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/brudnak/ha-rancher-rke2/internal/buildinfo"
 	"github.com/brudnak/ha-rancher-rke2/internal/localtools"
 )
 
@@ -186,7 +187,7 @@ func TestConnectCodexMigratesGeneratedBuildEntry(t *testing.T) {
 	t.Setenv("CODEX_HOME", profile)
 	checkout := filepath.Join(profile, "QA checkout")
 	bundleExe := "Rancher Runway.app/Contents/MacOS/Rancher Runway"
-	installed := filepath.Join(profile, "Applications", bundleExe)
+	installed := filepath.Join(profile, "Applications", buildinfo.DesktopName+".app", "Contents", "MacOS", "Rancher Runway")
 	marker := filepath.Join(filepath.Dir(installed), "../Resources/runtime/.rancher-runway-runtime-version")
 	for _, path := range []string{installed, marker} {
 		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {

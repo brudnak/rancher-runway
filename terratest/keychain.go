@@ -10,6 +10,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/brudnak/ha-rancher-rke2/internal/buildinfo"
 )
 
 var keychainIdentifier = regexp.MustCompile(`^[a-zA-Z0-9_.-]{1,160}$`)
@@ -20,13 +22,14 @@ func runwayKeychainCredential(ctx context.Context, service, action, id, value st
 	if runtime.GOOS != "darwin" {
 		return "", errors.New("saved credentials require macOS Keychain; leave Remember off to use this session")
 	}
-	if !keychainIdentifier.MatchString(service) || !keychainIdentifier.MatchString(id) {
+	scopedService := service + buildinfo.KeychainSuffix
+	if !keychainIdentifier.MatchString(scopedService) || !keychainIdentifier.MatchString(id) {
 		return "", errors.New("invalid Keychain identifier")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 
-	args := []string{"find-generic-password", "-s", service, "-a", id}
+	args := []string{"find-generic-password", "-s", scopedService, "-a", id}
 	switch action {
 	case "exists":
 	case "read":
@@ -36,7 +39,7 @@ func runwayKeychainCredential(ctx context.Context, service, action, id, value st
 	case "write":
 		cmd := exec.CommandContext(ctx, "/usr/bin/security", "-i")
 		encoded := base64.StdEncoding.EncodeToString([]byte(value))
-		cmd.Stdin = strings.NewReader(fmt.Sprintf("add-generic-password -U -s %s -a %s -w %s\n", service, id, encoded))
+		cmd.Stdin = strings.NewReader(fmt.Sprintf("add-generic-password -U -s %s -a %s -w %s\n", scopedService, id, encoded))
 		if err := cmd.Run(); err != nil {
 			return "", errors.New("Keychain could not save the credential")
 		}

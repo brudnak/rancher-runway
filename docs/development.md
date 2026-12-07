@@ -50,6 +50,12 @@ Development Wails builds store the checkout path in ignored local build hints.
 Release builds instead stage checksum-verified, versioned runtime assets in Application
 Support and do not depend on the checkout.
 
+For a side-by-side macOS preview, build both the desktop executable and its lifecycle
+worker with the `runway_preview` Go build tag. The preview uses the bundle ID
+`com.brudnak.rancher-runway.preview` and keeps its managed workspace under
+`~/Library/Application Support/Rancher Runway Preview/`. Runway-owned Keychain
+items and the desktop single-instance lock also use the preview identity.
+
 ## Backend Organization
 
 Backend extraction is incremental. The application currently composes services in

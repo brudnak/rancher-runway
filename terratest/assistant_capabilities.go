@@ -31,14 +31,14 @@ func (p *localControlPanel) agentConnectionStatus(ctx context.Context) (agentRow
 	} else {
 		out["savedAWSCosts"] = agentRow{"available": false, "summary": "The saved AWS cleanup estimates could not be read."}
 	}
-	if config, err := os.UserConfigDir(); err == nil && filepath.Clean(p.repoRoot) == filepath.Join(config, "Rancher Runway", "workspace") {
+	if config, err := os.UserConfigDir(); err == nil && filepath.Clean(p.repoRoot) == filepath.Join(config, buildinfo.DesktopName, "workspace") {
 		out["workspaceKind"] = "installed app workspace"
 	} else if fileExists(filepath.Join(p.repoRoot, "cmd", "rancher-runway", "main.go")) {
 		out["workspaceKind"] = "source checkout"
 	}
 	if exe, err := os.Executable(); err == nil {
 		out["serverExecutable"] = exe
-		installed := "/Applications/Rancher Runway.app/Contents/MacOS/Rancher Runway"
+		installed := "/Applications/" + buildinfo.DesktopName + ".app/Contents/MacOS/Rancher Runway"
 		if localtools.IsPackagedMCPApp(exe) {
 			installed = exe
 		}
