@@ -180,3 +180,75 @@ func TestAgentRegistrationInstalledClients(t *testing.T) {
 		})
 	}
 }
+
+func TestConnectCodexMigratesGeneratedBuildEntry(t *testing.T) {
+	profile := t.TempDir()
+	t.Setenv("CODEX_HOME", profile)
+	checkout := filepath.Join(profile, "QA checkout")
+	bundleExe := "Rancher Runway.app/Contents/MacOS/Rancher Runway"
+	installed := filepath.Join(profile, "Applications", bundleExe)
+	marker := filepath.Join(filepath.Dir(installed), "../Resources/runtime/.rancher-runway-runtime-version")
+	for _, path := range []string{installed, marker} {
+		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("2.0.0"), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	build := filepath.Join(checkout, "desktop/wails/build/bin", bundleExe)
+	args := []string{"mcp", "-repo", checkout}
+	entry := agentClientEntry{Type: "stdio", Command: build, Args: args}
+	launch := localtools.MCPCommand{Command: installed, Args: []string{"mcp"}}
+	config := "[mcp_servers.runway]\ncommand = '" + build + "'\nargs = ['mcp', '-repo', '" + checkout + "']\n"
+	save := func(value string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(profile, "config.toml"), []byte(value), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save(config)
+	if !agentClientConfigured("codex", profile, localtools.MCPCommand{Command: build, Args: args}) {
+		t.Fatal("existing Codex launcher should appear as configured")
+	}
+	if agentClientConfigured("codex", profile, launch) {
+		t.Fatal("a different launcher was reported as configured")
+	}
+	if !canMigrateCodexRunway(profile, entry, launch) {
+		t.Fatal("release could not migrate the generated checkout entry")
+	}
+	if canMigrateCodexRunway(profile, entry, localtools.MCPCommand{Command: installed, Args: []string{"mcp", "-repo", profile}}) {
+		t.Fatal("migrated to a different explicit checkout")
+	}
+	for _, extra := range []string{"enabled_tools = []", "enabled = false", "env = { X = 'custom' }"} {
+		save(config + extra + "\n")
+		if canMigrateCodexRunway(profile, entry, launch) {
+			t.Fatalf("migrated a customized profile with %s", extra)
+		}
+	}
+	entry.Command = "/usr/local/go/bin/go"
+	entry.Args = append([]string{"-C", checkout, "run", "./cmd/rancher-runway"}, args...)
+	quotedArgs, err := json.Marshal(entry.Args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	save("[mcp_servers.runway]\ncommand = '" + entry.Command + "'\nargs = " + string(quotedArgs) + "\n")
+	if !canMigrateCodexRunway(profile, entry, launch) {
+		t.Fatal("release could not migrate a generated Go launcher")
+	}
+
+	if os.Getenv("RUNWAY_TEST_MCP_REGISTRATION") == "1" {
+		userDir, err := os.UserHomeDir()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bin := agentClientCommands(userDir)["codex"]; bin != "" {
+			for _, want := range []string{"connected", "already_connected"} {
+				got, err := connectAgentClient(t.Context(), "codex", userDir, bin, launch)
+				if err != nil || got != want {
+					t.Fatalf("Codex migration returned %q, %v; want %q", got, err, want)
+				}
+			}
+		}
+	}
+}

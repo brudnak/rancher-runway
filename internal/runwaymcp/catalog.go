@@ -13,6 +13,7 @@ type object = map[string]any
 type workspace struct{ ID, Label, Description, Keywords string }
 type catalogAction struct {
 	ID, Surface, Prompt, Keywords, Outcome string
+	Starter                                bool
 	Workspaces, Tools                      []string
 	Input                                  map[string]string
 	FirstCall                              struct {
@@ -49,7 +50,7 @@ var typedFieldDescriptions = map[string]string{
 
 var tools = []toolDef{
 	{"discover", "Find a first tool call for a goal in your own words, with missing inputs and relevant guides. Omit query for starter workflows and the compact workspace map.", "home", map[string]string{"query": "Optional goal, tool name or workspace, e.g. what should I test today?"}, nil, false},
-	{"connection_status", "Confirm which local Runway workspace this client is reading. Works offline before signing in to GitHub or a cloud provider.", "settings", nil, nil, false},
+	{"connection_status", "Brief the user on this workspace: serving executable and version, local lifecycle activity, and starter workflows. Works offline.", "settings", nil, nil, false},
 	{"guide", "List a shipped guide’s section headings, or read one exact section. Use the guide name from discover without the runway://guide/ prefix.", "home", map[string]string{"guide": "Guide name", "section": "Optional exact heading"}, []string{"guide"}, false},
 	{"my_work", "Read saved My Work assignments with snapshot time. Set live=true to check GitHub for your current assignments in the saved milestone, or across the repo if there is no saved milestone. Reads only; does not import packages.", "my-work", workFields, nil, false},
 	{"triage_my_work", "Brief me on assigned work. Join GitHub assignments (live=true) or saved My Work with dated local readiness evidence, saved test plans and a next action for each issue.", "my-work", workFields, nil, false},
@@ -58,7 +59,7 @@ var tools = []toolDef{
 	{"find_environment_for_fix", "Find a currently reachable management Rancher whose live server digest matches a proven build for this issue. Otherwise return pinned server and agent references for prepare_environment.", "clusters", map[string]string{"issueUrl": "Canonical GitHub issue URL", "expanded": "boolean"}, []string{"issueUrl"}, false},
 	{"verify_pr_build", "Check whether the PR commit is included in a Rancher head build across known registries.", "pr-builds", map[string]string{"pullRequest": "Canonical GitHub pull request URL", "tag": "head or minor release-line head"}, []string{"pullRequest", "tag"}, false},
 	{"find_builds", "Search recent Rancher images by tag or release line. Returns registry, tag and pair evidence.", "images", map[string]string{"query": "Build tag or release line", "registry": "Optional Runway registry", "limit": "integer"}, []string{"query"}, false},
-	{"list_runs", "List recorded run IDs, status, deployment type and requested versions. Filter by run ID to follow provisioning.", "runs", map[string]string{"runId": "Optional exact run ID", "offset": "integer"}, nil, false},
+	{"list_runs", "Read saved run records and their last recorded status. Use connection_status for local lifecycle activity and provider inventory for live resources.", "runs", map[string]string{"runId": "Optional exact run ID", "offset": "integer"}, nil, false},
 	{"list_packages", "Find saved issue packages by issue URL. Read a working plan and session summaries by package ID, or supply both packageId and sessionId for historical case titles and recorded outcomes.", "packages", map[string]string{"packageId": "Saved package ID, required with sessionId", "sessionId": "Optional recorded session ID from this package", "issueUrl": "Optional linked GitHub issue URL", "offset": "integer"}, nil, false},
 	{"aws_inventory", "List owner- and run-scoped AWS inventory and cleanup candidates. A candidate still requires review in AWS Inventory.", "aws", map[string]string{"offset": "integer"}, nil, false},
 	{"linode_inventory", "List resources visible to the configured Linode account.", "linode", map[string]string{"offset": "integer"}, nil, false},

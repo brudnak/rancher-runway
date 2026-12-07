@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/brudnak/ha-rancher-rke2/internal/localtools"
+	"github.com/pelletier/go-toml/v2"
 )
 
 var errAgentNameTaken = errors.New("A different or customized server named runway already exists. Review that entry in your AI client's MCP settings.")
@@ -71,16 +72,22 @@ func (p *localControlPanel) registerAgentClient(w http.ResponseWriter, r *http.R
 }
 
 type agentClientEntry struct {
-	Type    string            `json:"type"`
-	Command string            `json:"command"`
-	Args    []string          `json:"args"`
-	Env     map[string]string `json:"env"`
-	EnvVars []string          `json:"env_vars"`
-	Cwd     string            `json:"cwd"`
+	Type    string            `json:"type" toml:"type"`
+	Command string            `json:"command" toml:"command"`
+	Args    []string          `json:"args" toml:"args"`
+	Env     map[string]string `json:"env" toml:"env"`
+	EnvVars []string          `json:"env_vars" toml:"env_vars"`
+	Cwd     string            `json:"cwd" toml:"cwd"`
+	Enabled *bool             `json:"enabled" toml:"enabled"`
+	URL     string            `json:"url" toml:"url"`
 }
 
 func (entry agentClientEntry) matches(launch localtools.MCPCommand) bool {
-	return entry.Type == "stdio" && entry.Command == launch.Command && slices.Equal(entry.Args, launch.Args) && len(entry.Env) == 0 && len(entry.EnvVars) == 0 && entry.Cwd == ""
+	return entry.plainStdio() && entry.Command == launch.Command && slices.Equal(entry.Args, launch.Args)
+}
+
+func (entry agentClientEntry) plainStdio() bool {
+	return entry.Type == "stdio" && entry.URL == "" && (entry.Enabled == nil || *entry.Enabled) && len(entry.Env) == 0 && len(entry.EnvVars) == 0 && entry.Cwd == ""
 }
 
 // Bound stdout and stderr even for a client with unusual configuration. The
@@ -97,23 +104,52 @@ func (out *agentRegistrationOutput) Write(data []byte) (int, error) {
 	return len(data), nil
 }
 
-func connectAgentClient(ctx context.Context, client, userDir, bin string, launch localtools.MCPCommand) (string, error) {
-	// Put the advisory lock beside the actual client profile so independent
-	// Runway windows and workspaces serialize their check/add operation.
-	profileDir := os.Getenv("CODEX_HOME")
-	if profileDir == "" {
-		profileDir = filepath.Join(userDir, ".codex")
-	}
-	claudeFile := ""
+func agentProfilePaths(client, userDir string) (dir, file string) {
 	if client == "claude" {
-		profileDir = os.Getenv("CLAUDE_CONFIG_DIR")
-		if profileDir == "" {
-			profileDir = filepath.Join(userDir, ".claude")
-			claudeFile = filepath.Join(userDir, ".claude.json")
-		} else {
-			claudeFile = filepath.Join(profileDir, ".claude.json")
+		if dir = os.Getenv("CLAUDE_CONFIG_DIR"); dir != "" {
+			return dir, filepath.Join(dir, ".claude.json")
 		}
+		return filepath.Join(userDir, ".claude"), filepath.Join(userDir, ".claude.json")
 	}
+	dir = os.Getenv("CODEX_HOME")
+	if dir == "" {
+		dir = filepath.Join(userDir, ".codex")
+	}
+	return dir, filepath.Join(dir, "config.toml")
+}
+
+// Reading the saved registration does not start a client or probe any MCP server.
+func agentClientConfigured(client, userDir string, launch localtools.MCPCommand) bool {
+	_, file := agentProfilePaths(client, userDir)
+	if !filepath.IsAbs(file) {
+		return false
+	}
+	path, err := filepath.EvalSymlinks(file)
+	if err != nil {
+		return false
+	}
+	raw, err := issuePackageReadBounded(path, 16<<20)
+	if err != nil {
+		return false
+	}
+	var profile struct {
+		Servers struct{ Runway agentClientEntry } `toml:"mcp_servers" json:"mcpServers"`
+	}
+	if client == "codex" {
+		err = toml.Unmarshal(raw, &profile)
+	} else {
+		err = json.Unmarshal(raw, &profile)
+	}
+	entry := profile.Servers.Runway
+	if entry.Type == "" {
+		entry.Type = "stdio"
+	}
+	return err == nil && entry.matches(launch)
+}
+
+func connectAgentClient(ctx context.Context, client, userDir, bin string, launch localtools.MCPCommand) (string, error) {
+	// Independent windows serialize registration beside the client's profile.
+	profileDir, profileFile := agentProfilePaths(client, userDir)
 	if !filepath.IsAbs(profileDir) {
 		return "", errAgentClientConfig
 	}
@@ -149,7 +185,7 @@ func connectAgentClient(ctx context.Context, client, userDir, bin string, launch
 		// existing entry for a health probe, so never use them for preflight.
 		args := []string{"mcp", "add", "--scope", "user", "--transport", "stdio", "runway", "--", launch.Command}
 		_, _, addErr := run(append(args, launch.Args...)...)
-		file, err := os.Open(claudeFile)
+		file, err := os.Open(profileFile)
 		if err != nil {
 			return "", errAgentClientConfig
 		}
@@ -170,8 +206,8 @@ func connectAgentClient(ctx context.Context, client, userDir, bin string, launch
 		}
 		return "connected", nil
 	}
-	// Codex add may replace an existing name. Only its explicit missing-name
-	// reply permits a write; an unreadable or malformed profile fails closed.
+	// Codex add replaces the whole entry. Only migrate a plain Runway build
+	// entry when the user connects from the installed release.
 	check := func() (bool, error) {
 		out, diagnostic, err := run("mcp", "get", "runway", "--json")
 		if err != nil {
@@ -188,10 +224,15 @@ func connectAgentClient(ctx context.Context, client, userDir, bin string, launch
 		if json.Unmarshal([]byte(out), &existing) != nil || existing.Name != "runway" || existing.Enabled == nil {
 			return false, errAgentClientConfig
 		}
-		if !*existing.Enabled || !existing.Transport.matches(launch) {
-			return false, errAgentNameTaken
+		if *existing.Enabled {
+			if existing.Transport.matches(launch) {
+				return true, nil
+			}
+			if canMigrateCodexRunway(profileDir, existing.Transport, launch) {
+				return false, nil
+			}
 		}
-		return true, nil
+		return false, errAgentNameTaken
 	}
 	exists, err := check()
 	if err != nil {
@@ -208,4 +249,50 @@ func connectAgentClient(ctx context.Context, client, userDir, bin string, launch
 		return "", errAgentClientConfig
 	}
 	return "connected", nil
+}
+
+func canMigrateCodexRunway(profileDir string, entry agentClientEntry, launch localtools.MCPCommand) bool {
+	if !entry.plainStdio() || !localtools.IsPackagedMCPApp(launch.Command) {
+		return false
+	}
+	checkout, buildOutput := localtools.WailsBuildCheckout(entry.Command)
+	serverArgs := entry.Args
+	if !buildOutput {
+		if filepath.Base(entry.Command) != "go" || len(entry.Args) != 7 {
+			return false
+		}
+		checkout = entry.Args[1]
+		if !filepath.IsAbs(checkout) || filepath.Clean(checkout) != checkout ||
+			!slices.Equal(entry.Args[:4], []string{"-C", checkout, "run", "./cmd/rancher-runway"}) {
+			return false
+		}
+		serverArgs = entry.Args[4:]
+	}
+	workspaceArgs := []string{"mcp", "-repo", checkout}
+	if !slices.Equal(serverArgs, workspaceArgs) && !slices.Equal(serverArgs, []string{"mcp"}) {
+		return false
+	}
+	if !slices.Equal(launch.Args, []string{"mcp"}) && !slices.Equal(launch.Args, workspaceArgs) {
+		return false
+	}
+	// The client's get command omits some profile settings. Only replace the
+	// exact two fields Runway originally registered, including their values.
+	data, err := os.ReadFile(filepath.Join(profileDir, "config.toml"))
+	var profile struct {
+		Servers map[string]map[string]any `toml:"mcp_servers"`
+	}
+	if err != nil || toml.Unmarshal(data, &profile) != nil {
+		return false
+	}
+	saved := profile.Servers["runway"]
+	args, ok := saved["args"].([]any)
+	if !ok || len(saved) != 2 || saved["command"] != entry.Command || len(args) != len(entry.Args) {
+		return false
+	}
+	for i, arg := range args {
+		if arg != entry.Args[i] {
+			return false
+		}
+	}
+	return true
 }

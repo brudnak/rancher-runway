@@ -103,7 +103,7 @@ func TestMyWorkReadsClosedAndOpenWithExactMilestoneAndOwner(t *testing.T) {
 		t.Run(scope, func(t *testing.T) {
 			s := &issueRadarService{runCommand: radarRunner(t, func(endpoint *url.URL) ([]byte, error) {
 				if endpoint.Path == "user" {
-					return radarResponse(t, "alice"), nil
+					return radarResponse(t, map[string]string{"login": "alice"}), nil
 				}
 				if strings.HasSuffix(endpoint.Path, "/milestones/19") {
 					return radarResponse(t, issueRadarMilestone{Number: 19, Title: "v2.16.0"}), nil

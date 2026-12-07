@@ -71,6 +71,18 @@ async function choose(root, selector, id) {
   await flush();
 }
 
+test('reopening AI connections shows the verified saved registration without a new write', async t => {
+  const {host, trigger, calls} = await mount(t, () => Response.json({...configuration, clients:{codex:'/bin/codex'}, configuredClients:{codex:true}}));
+  assert.equal(trigger.getAttribute('aria-label'), 'AI connections');
+  trigger.click();
+  await flush();
+  trigger.click();
+  await flush();
+  assert.ok(button(host, 'Configured in Codex').disabled);
+  assert.match(host.querySelector('[role=status]').textContent, /already configured/);
+  assert.ok(calls.every(call => call.options.method !== 'POST'));
+});
+
 test('the toolbar opens a single keyboard-accessible connection panel with client-specific commands and JSON', async t => {
   const {host, trigger, calls, copies} = await mount(t);
   const ready = host.querySelector('.panel-ai-ready');

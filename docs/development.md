@@ -20,6 +20,7 @@ make setup
 That development path embeds a checkout hint and requires Xcode Command Line
 Tools, the Go version from [go.mod](../go.mod), and Node.js/npm. Re-run `make setup`
 to replace the development app, or set `INSTALL_DIR` to install elsewhere.
+If Homebrew owns the installed app, use `make app` to build and run from the checkout.
 
 ```bash
 make setup INSTALL_DIR="$HOME/Desktop"

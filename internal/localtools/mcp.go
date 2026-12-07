@@ -12,11 +12,23 @@ type MCPCommand struct {
 	Args    []string `json:"args"`
 }
 
+const appExecutable = "Rancher Runway.app/Contents/MacOS/Rancher Runway"
+
+// WailsBuildCheckout recognizes the bundle produced by make app.
+func WailsBuildCheckout(executable string) (string, bool) {
+	root, ok := strings.CutSuffix(executable, "/desktop/wails/build/bin/"+appExecutable)
+	return root, ok && filepath.IsAbs(root) && filepath.Clean(root) == root
+}
+
 // MCPServerCommand returns a persistent launcher even if the panel itself
 // was launched with go run or a temporary Go test executable.
 func MCPServerCommand(executable, root string, useAppWorkspace bool) MCPCommand {
+	checkout, buildOutput := WailsBuildCheckout(executable)
+	if buildOutput && root == "" {
+		root = checkout
+	}
 	args := []string{"mcp", "-repo", root}
-	if useAppWorkspace && filepath.Base(filepath.Dir(executable)) == "MacOS" {
+	if useAppWorkspace && !buildOutput && filepath.Base(filepath.Dir(executable)) == "MacOS" {
 		// A source-based app and a packaged app opened on an explicit
 		// checkout must reconnect to that checkout from an unrelated cwd.
 		config, err := os.UserConfigDir()
@@ -37,7 +49,10 @@ func MCPServerCommand(executable, root string, useAppWorkspace bool) MCPCommand 
 			temporary = true
 		}
 	}
-	if temporary {
+	if temporary || buildOutput {
+		if !buildOutput {
+			checkout = root
+		}
 		goBin, err := Resolve("go")
 		if err != nil {
 			goBin = "go"
@@ -45,9 +60,18 @@ func MCPServerCommand(executable, root string, useAppWorkspace bool) MCPCommand 
 				goBin = path
 			}
 		}
-		return MCPCommand{goBin, append([]string{"-C", root, "run", "./cmd/rancher-runway"}, args...)}
+		return MCPCommand{goBin, append([]string{"-C", checkout, "run", "./cmd/rancher-runway"}, args...)}
 	}
 	return MCPCommand{executable, args}
+}
+
+func IsPackagedMCPApp(executable string) bool {
+	if !strings.HasSuffix(executable, "/"+appExecutable) || !isExecutable(executable) {
+		return false
+	}
+	marker := filepath.Join(filepath.Dir(executable), "..", "Resources", "runtime", ".rancher-runway-runtime-version")
+	info, err := os.Stat(marker)
+	return err == nil && info.Mode().IsRegular()
 }
 
 func isExecutable(path string) bool {

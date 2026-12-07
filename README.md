@@ -7,7 +7,7 @@ A macOS app for creating, testing, and cleaning up disposable Rancher environmen
 - Explore images and Helm charts, run validation tests, and save issue evidence.
 - Use local k3d and Steve labs without provisioning cloud infrastructure.
 
-Choose **Connect AI** to use Runway from your own local MCP client, even after closing the desktop window. Try “Which of my assigned issues can I test on a Rancher I already have?” [Connect your AI](docs/assistant.md#use-runway-from-your-own-ai)
+Choose **AI connections** to use Runway from your own local MCP client, even after closing the desktop window. Try “Which of my assigned issues can I test on a Rancher I already have?” [Connect your AI](docs/assistant.md#use-runway-from-your-own-ai)
 
 ## Install
 

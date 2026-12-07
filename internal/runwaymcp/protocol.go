@@ -22,7 +22,7 @@ type request struct {
 	Params  json.RawMessage `json:"params"`
 }
 
-const instructions = "For current assignments and next steps, start with triage_my_work with live=true. For a specific issue, use find_environment_for_fix to check proven builds and running environments. For the latest unversioned Rancher head, prepare_environment accepts tag=head. Show the resolved get_plan result and wait for explicit user approval before start_environment. Use discover to find other tools by goal, and guide to read a workflow. Issue URLs and run IDs can be reused across conversations."
+const instructions = "For a workspace overview, use connection_status. Summarize its local lifecycle activity, saved AWS estimates, AWS and Linode cleanup, and QA workflows. Only use list_runs for recorded run history. For current assignments and next steps, start with triage_my_work with live=true. For a specific issue, use find_environment_for_fix to check proven builds and running environments. For the latest unversioned Rancher head, prepare_environment accepts tag=head. Show the resolved get_plan result and wait for explicit user approval before start_environment. Use discover to find other tools by goal, and guide to read a workflow. Issue URLs and run IDs can be reused across conversations."
 
 func Serve(parent context.Context, in io.Reader, out io.Writer, call Caller) error {
 	ctx, stop := context.WithCancel(parent)
@@ -228,6 +228,12 @@ func Call(ctx context.Context, backend Caller, name string, raw json.RawMessage)
 		}
 	}
 	switch name {
+	case "connection_status":
+		result, err := backend(ctx, name, raw)
+		if row, ok := result.(object); err == nil && ok {
+			row["starterWorkflows"] = discover("").(object)["workflows"]
+		}
+		return result, err
 	case "discover":
 		var p struct{ Query string }
 		_ = json.Unmarshal(raw, &p)

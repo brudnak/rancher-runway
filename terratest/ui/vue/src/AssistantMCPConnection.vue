@@ -38,8 +38,11 @@ const examples = computed(() => [
     label: 'This issue',
     prompt: 'Use Runway to find an environment with the fix for ' + issue.value.url + '. Show me the build evidence.',
   }] : []),
-  {id:'connection', label:'Check connection', prompt:'Use Runway to check which workspace you’re connected to and show me what I can do here.'},
+  {id:'connection', label:'Workspace overview', prompt:'Use Runway to show which workspace and version this chat uses, any active local operations, and my saved AWS cost estimates. Summarize how to review AWS and Linode cleanup and find issues ready to test.'},
   {id:'work', label:'My assigned work', prompt:'Use Runway to check what’s assigned to me and which fix I can test next.'},
+  {id:'aws', label:'AWS cleanup', prompt:'Use Runway to list my AWS cleanup candidates and show me where to review them.'},
+  {id:'linode', label:'Linode cleanup', prompt:'Use Runway to show my Linode resources and how to review one for cleanup.'},
+  {id:'costs', label:'Saved AWS spend', prompt:'Use Runway to show my saved AWS cleanup cost estimates for this month and all time.'},
   {id:'head', label:'Latest Rancher head', prompt:'Use Runway to prepare the latest unversioned Rancher head. Show me the target and pinned images for approval.'},
 ]);
 const activeExample = computed(() => examples.value.find(item => item.id === example.value) || examples.value[0]);
@@ -49,7 +52,7 @@ const installedClient = computed(() => {
   const value = connection.value?.clients?.[client.value];
   return typeof value === 'string' ? value.trim() : '';
 });
-const registered = computed(() => ['connected', 'already_connected'].includes(registration.value));
+const registered = computed(() => connection.value?.configuredClients?.[client.value] === true || ['connected', 'already_connected'].includes(registration.value));
 const registering = computed(() => registration.value === 'connecting');
 const conflict = computed(() => registration.value === 'conflict');
 const copyLabel = computed(() => useCommand.value && !conflict.value ? 'command' : 'configuration');
@@ -118,7 +121,10 @@ async function registerClient() {
     const response = await apiFetch('/api/assistant/connection', {method:'POST', body:JSON.stringify({client:selected})});
     const {status} = await response.json();
     if (!['connected', 'already_connected'].includes(status)) throw new Error('Runway could not verify the registration.');
-    if (client.value === selected) registration.value = status;
+    if (client.value === selected) {
+      connection.value.configuredClients = {...connection.value.configuredClients, [selected]:true};
+      registration.value = status;
+    }
   } catch (cause) {
     if (client.value !== selected) return;
     registration.value = cause?.status === 409 ? 'conflict' : 'failed';
@@ -142,8 +148,8 @@ async function copy(text, label) {
   <section id="runway-ai-connection" class="ai-connect" role="dialog" aria-labelledby="runway-ai-title" aria-describedby="runway-ai-intro">
     <header>
       <span class="ai-icon"><Icon name="plug"/></span>
-      <h2 id="runway-ai-title">Connect AI</h2>
-      <button type="button" class="ai-close" aria-label="Close Connect AI" @click="$emit('dismiss')"><Icon name="close"/></button>
+      <h2 id="runway-ai-title">AI connections</h2>
+      <button type="button" class="ai-close" aria-label="Close AI connections" @click="$emit('dismiss')"><Icon name="close"/></button>
     </header>
     <p id="runway-ai-intro">Your AI can use this workspace even when Runway is closed. Choose a client on this computer that supports local MCP servers.</p>
     <div class="ai-row">
@@ -154,13 +160,13 @@ async function copy(text, label) {
     <p v-else-if="loading" role="status">Reading workspace settings…</p>
     <template v-else-if="config">
       <template v-if="installedClient">
-        <p id="ai-register-help">Add this workspace as the local MCP server named <code>runway</code> in your {{clients[client]}} user settings.</p>
-        <button type="button" class="ai-copy ai-primary" aria-describedby="ai-register-help" :aria-busy="registering"
+        <p v-if="!registered" id="ai-register-help">Add this workspace as the local MCP server named <code>runway</code> in your {{clients[client]}} user settings.</p>
+        <button type="button" class="ai-copy ai-primary" :aria-describedby="registered ? undefined : 'ai-register-help'" :aria-busy="registering"
           :disabled="registering || registered || conflict" @click="registerClient">
           <Icon :name="registered ? 'check' : 'plug'"/>
           {{registering ? 'Connecting…' : registered ? 'Configured in ' + clients[client] : 'Connect to ' + clients[client]}}
         </button>
-        <p v-if="registered" role="status">{{registration === 'already_connected' ? 'This workspace is already configured.' : 'Workspace added.'}} Open a new conversation in {{clients[client]}} and try the prompt below.</p>
+        <p v-if="registered" role="status">{{registration === 'connected' ? 'Workspace added.' : 'This workspace is already configured.'}} Open a new conversation in {{clients[client]}} and try the prompt below.</p>
         <p v-if="registrationError" role="alert">{{registrationError}}</p>
         <button type="button" class="ai-manual-toggle" :aria-expanded="manualOpen" aria-controls="ai-manual-setup" @click="manualOpen = !manualOpen">
           {{conflict ? 'Server settings' : 'Manual setup'}}<Icon name="chevron"/>

@@ -1,6 +1,6 @@
 # Runway QA review, December 2026
 
-This review records the desktop chat prototype and the tests run during its development. For the current workflow in an external AI client, open **Connect AI**. [Connect your AI to Runway](../assistant.md#use-runway-from-your-own-ai)
+This review records the desktop chat prototype and the tests run during its development. For the current workflow in an external AI client, open **AI connections**. [Connect your AI to Runway](../assistant.md#use-runway-from-your-own-ai)
 
 ## Start with an issue
 

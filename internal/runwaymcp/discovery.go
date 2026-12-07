@@ -26,13 +26,17 @@ func discover(query string) any {
 	} else if imagelookup.ReadinessHeadPattern.MatchString(query) {
 		terms = searchWords("search recent Rancher builds by tag")
 	}
-	if len(terms) == 0 || strings.EqualFold(query, "overview") || strings.EqualFold(query, "help") || strings.EqualFold(query, "capabilities") || strings.EqualFold(query, "tools") {
+	if generalOverview(terms) {
 		query = ""
+		terms = nil
 	}
 	var workflows, areas []searchHit
 	areaScores := map[string]int{}
 	for _, a := range catalog.Actions {
 		if a.Surface != "mcp" || toolByName(a.FirstCall.Tool) == nil {
+			continue
+		}
+		if query == "" && !a.Starter {
 			continue
 		}
 		score := wordScore(terms, a.Keywords+" "+a.Prompt)
@@ -75,7 +79,7 @@ func discover(query string) any {
 	}
 	maxAreas, maxWorkflows := 4, 3
 	if query == "" {
-		maxAreas, maxWorkflows = len(areas), 4
+		maxAreas, maxWorkflows = len(areas), len(workflows)
 	}
 	out := object{
 		"workspaces": topHits(areas, maxAreas), "workflows": topHits(workflows, maxWorkflows),
@@ -88,6 +92,17 @@ func discover(query string) any {
 		out["usage"] = "No matching Runway workflow. Omit query for the full map, or search for a workspace such as My Work, Image Lookup or Test Lab."
 	}
 	return out
+}
+
+func generalOverview(terms map[string]bool) bool {
+	for term := range terms {
+		switch term {
+		case "show", "give", "here", "available", "help", "overview", "summary", "capability", "tool", "use", "workspace", "your":
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 type searchHit struct {
@@ -116,6 +131,8 @@ func searchWords(s string) map[string]bool {
 			continue
 		case "fixes", "fixed":
 			word = "fix"
+		case "capabilities":
+			word = "capability"
 		case "assignment", "assignments":
 			word = "assigned"
 		case "connected", "connection":
