@@ -64,7 +64,7 @@ func TestAgentSavedWorkAndCatalogAreReadOnly(t *testing.T) {
 		}
 	}
 	write("issue-packages/.my-work.json", `{"config":{"milestone":9,"repo":"rancher/rancher","scope":"mine","user":"tester"},"issues":[{"number":42,"title":"Assigned case","body":"private sentinel"}]}`)
-	write("test-lab/library.json", `{"version":1,"runs":[{"id":"test-1","name":"Smoke","clusterId":"cluster-a","status":"running","selection":["pkg/TestGroup"],"results":[{"package":"pkg","name":"TestGroup/TestCase","status":"pass"}],"error":"private sentinel"}]}`)
+	write("test-lab/library.json", `{"version":1,"runs":[{"id":"test-1","name":"Smoke","clusterId":"cluster-a","host":"https://QA.example.test:443/","status":"running","selection":["pkg/TestGroup"],"results":[{"package":"pkg","name":"TestGroup/TestCase","status":"pass"}],"error":"private sentinel"}]}`)
 	write("cache-lab/library.json", `{"version":1,"snapshots":[{"id":"snapshot-1","name":"Before upgrade","notes":"private sentinel"}]}`)
 	p := &localControlPanel{}
 	for tool, want := range map[string]string{"my_work": "Assigned case", "test_history": "running", "cache_snapshots": "Before upgrade"} {
@@ -96,7 +96,7 @@ func TestAgentSavedWorkAndCatalogAreReadOnly(t *testing.T) {
 		}
 		selected, ok := selection.([]string)
 		recorded, recordedOK := results.([]testLabResult)
-		if !ok || len(selected) != 1 || selected[0] != "pkg/TestGroup" ||
+		if rows[0]["host"] != "qa.example.test" || !ok || len(selected) != 1 || selected[0] != "pkg/TestGroup" ||
 			!recordedOK || len(recorded) != 1 || recorded[0].Package != "pkg" || recorded[0].Name != "TestGroup/TestCase" {
 			t.Fatalf("detail missing selection or observed tests: %v", rows)
 		}

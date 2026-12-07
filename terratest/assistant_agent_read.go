@@ -186,6 +186,13 @@ func (p *localControlPanel) agentRead(ctx context.Context, name string, a agentA
 				}
 				row := agentRow{"runId": r.ID, "name": r.Name, "clusterId": r.ClusterID, "status": r.Status, "startedAt": r.StartedAt, "finishedAt": r.FinishedAt, "ref": r.Ref, "sha": r.SHA}
 				if a.RunID != "" {
+					// Legacy records can contain full URLs. Only expose a validated
+					// Test Lab hostname so a client can verify the target as well as the ID.
+					base, err := clusterWorkspaceURL(r.Host)
+					host, https := strings.CutPrefix(base, "https://")
+					if err == nil && https && host != "" && !strings.Contains(host, "/") {
+						row["host"] = host
+					}
 					row["selection"] = r.Selection
 					row["results"] = r.Results
 				}
