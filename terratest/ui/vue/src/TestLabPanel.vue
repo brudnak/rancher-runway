@@ -21,9 +21,8 @@ import ClusterAssignment from './ClusterAssignment.vue';
 import LabRecordName from './LabRecordName.vue';
 import {clusterWorkspaces,clusterDisplayName,testWorkspaceIntent,refreshClusterWorkspaces,useClusterWorkspaces,notifyClusterDataChanged,listenClusterDataChanged} from './cluster-workspace-store.mjs';
 import {matchingCluster,groupClusterRecords} from './cluster-workspace.mjs';
-import { emptyTestDraft, filterTests, testGroups, toggleTestSelection, selectTestSuites, testDuration, testRunSummary, testRepoURL } from './test-lab.mjs';
-import { writeTextToClipboard } from './clipboard.js';
-import {openIssuePackage} from './issue-packages-store.mjs';
+import { emptyTestDraft, filterTests, testGroups, toggleTestSelection, selectTestSuites, testRepoURL } from './test-lab.mjs';
+import TestLabActivity from './TestLabActivity.vue';
 import GitHubWorkflows from './TestLabGitHubWorkflows.vue';
 import { normalizeRepositoryInput } from './test-lab-repo-input.mjs';
 const props=defineProps({active:{type:Boolean,default:true}});
@@ -72,16 +71,14 @@ const filtered=computed(()=>filterTests(entries.value,query.value,category.value
 const allGroups=computed(()=>new Map(testGroups(entries.value).map(group=>[group.id,group])));
 const groups=computed(()=>testGroups(filtered.value).map(group=>({...group,entry:group.entry||allGroups.value.get(group.id)?.entry,totalTests:allGroups.value.get(group.id)?.tests.length||0})));
 const selectionCount=computed(()=>draft.selection.length);
-const {historyCluster,historyClusters,selectedRun,paused,log,run,runGroups,
-  syncSelection,refreshLog,filterHistory,openRun}=useTestRunHistory(
+const history=useTestRunHistory(
     computed(()=>library.value.runs),clusterWorkspaces,
     id=>request('logs',{id}),e=>{if(!disposed)error.value=e.message;}
   );
+const { syncSelection, refreshLog, openRun } = history;
 const planGroups=computed(()=>groupClusterRecords(library.value.plans,clusterWorkspaces.value));
 const draftClusterId=computed(()=>draft.clusterId||matchingCluster(clusterWorkspaces.value,rancher.value.host)?.id||'');
 const activeRun=computed(()=>library.value.runs.find(r=>r.status==='running'));
-const summary=computed(()=>testRunSummary(run.value?.results));
-const shownResults=computed(()=>(run.value?.results||[]).filter(r=>!issuesOnly.value||r.status==='fail'));
 const configObject=computed(()=>{const result=inspectConfig(config.value);return result.valid?result.value:null;});
 const documents=ref([]),docsSHA=ref(''),docsBusy=ref(false),docsError=ref(''),docPath=ref('');
 const preflight=ref(null),scanBusy=ref(false),scanError=ref(''),scanSnapshot=ref(''),previousConfig=ref(null),templateName=ref('');
@@ -144,6 +141,11 @@ async function savePlan(){await action('save-plan',{...draft,config:config.value
 async function loadPlan(id){if(connectionBusy.value)return;const value=await action('load-plan',{id});if(!value)return;Object.assign(draft,value.plan);if(value.config)config.value=value.config;else{config.value=stringify({rancher:{host:value.plan.host,adminToken:'',clusterName:'local',cleanup:true,insecure:false}});}view.value='build';step.value=2;review.value=null;confirmation.value='';if(value.plan.sha!==catalog.value.sha){loadPlanIntent={...value.plan};await action('catalog',{ref:value.plan.sha});notice.value='Loading this plan’s pinned source revision.';}}
 async function startRun(){if(!canStartRun.value)return;const value=await action('run',{...draft,config:config.value,confirm:confirmation.value,packageLink:packageRunContext.value?.packageLink||null});if(value){view.value='activity';confirmation.value='';review.value=null;await openRun(value.id);}}
 async function chooseRun(id){if(connectionBusy.value)return;view.value='activity';await openRun(id);}
+function confirmStopRun(run) {
+ dialog.value = {action:'cancel', id:run.id, title:'Stop the active local run?',
+  message:`The process for “${run.name}” (${run.id}) will be interrupted. Suite cleanup may not finish; inspect the target for remaining resources.`,
+  buttonLabel:'Stop tests'};
+}
 async function confirmDialog(){
  const d=dialog.value;
  if(!d||pending.value)return;
@@ -182,7 +184,6 @@ async function applyWorkspaceIntent(){
 watch([testWorkspaceIntent,()=>props.active&&testWorkspaceIntent.value?.view==='github'],
  ()=>applyWorkspaceIntent().catch(e=>{error.value=e.message;}),{immediate:true});
 watch([connectionBusy,pending],([busy,action])=>{if(!busy&&!action)nextTick(()=>applyWorkspaceIntent().catch(e=>{error.value=e.message;}));});
-async function copyReport(){if(!run.value)return;const r=run.value;await writeTextToClipboard(`# ${r.name}\n\nTarget: ${r.host}\nSource: rancher/tests@${r.sha}\nStatus: ${r.status}\nTags: ${r.tags}\n\n${r.results.map(t=>`${t.status.toUpperCase()} ${t.package} ${t.name} (${testDuration(t.elapsed)})`).join('\n')}\n\n${r.error||''}`);notice.value='Result summary copied.';}
 async function signIn(){const value=await action('github-start');if(value&&!disposed){device.value=value;scheduleDevice(value.interval);}}
 function scheduleDevice(seconds){
  clearTimeout(deviceTimer);
@@ -327,11 +328,11 @@ onMounted(async()=>{stopDataListener=listenClusterDataChanged(()=>{if(props.acti
    </template>
   </div>
  </template>
- <div v-else-if="view==='activity'" class="test-stage">
-  <div class="test-section-heading"><div><span class="test-eyebrow">THE EVIDENCE</span><h3>Every run tells a story.</h3><p>Live activity and saved results, with the exact source revision attached.</p></div><button v-if="activeRun" class="test-button test-danger" :disabled="!!pending" @click="dialog={action:'cancel',id:activeRun.id,title:'Stop the active local run?',message:`The process for “${activeRun.name}” (${activeRun.id}) will be interrupted. Suite cleanup may not finish; inspect the target for remaining resources.`,buttonLabel:'Stop tests'}"><Icon name="stop"/>Stop active run</button></div>
-  <div v-if="!library.runs.length" class="test-empty"><Icon name="pulse"/><h4>Your first result is waiting to happen.</h4><p>Choose a test and a Rancher target to start building your evidence trail.</p><button class="test-button test-primary" @click="view='build'">Build a run</button></div>
-  <div v-else class="test-activity-grid"><aside class="test-history"><label v-if="historyClusters.length" class="test-history-filter">Cluster<select :value="historyCluster" aria-label="Filter test history by cluster" @change="filterHistory($event.target.value)"><option value="">All clusters</option><option v-for="c in historyClusters" :key="c.id" :value="c.id">{{clusterDisplayName(c.id)}}</option></select></label><template v-for="group in runGroups" :key="group.id"><h5 class="test-history-group">{{group.name}} <span>{{group.records.length}}</span></h5><button v-for="r in group.records" :key="r.id" :class="{selected:r.id===selectedRun}" @click="chooseRun(r.id)"><span :class="'test-status status-'+r.status">{{ r.status }}</span><strong>{{ r.name }}</strong><small>{{ date(r.startedAt) }}</small><small>{{ short(r.sha) }}</small></button></template><p v-if="!runGroups.length" class="test-caption">No results for this cluster yet.</p></aside><div v-if="run" :key="run.id" class="test-run-detail"><div class="test-card-heading"><div><LabRecordName :name="run.name" :disabled="!!pending||run.status==='running'" label="Result name" @save="action('rename-run',{id:run.id,name:$event},'Result renamed.')"/><p>{{ run.stage }} · {{ run.host }}</p></div><button class="test-button" @click="copyReport">Copy summary</button></div><ClusterAssignment :cluster-id="run.clusterId" :host="run.host" :disabled="!!pending||run.status==='running'" @assign="assignRecord('run',run.id,$event)"/><div class="test-result-counts"><span><strong>{{ summary.passed }}</strong> passed</span><span><strong>{{ summary.failed }}</strong> failed</span><span><strong>{{ summary.skipped }}</strong> skipped</span><span v-if="summary.running"><strong>{{ summary.running }}</strong> running</span></div><div v-if="run.packageLink" class="test-message"><div><strong>{{run.packageEvidenceSaved?'Result preserved in its package':run.status==='running'?'Result will be copied to the package when finished':'Package evidence needs attention'}}</strong><p v-if="run.packageEvidenceError">{{run.packageEvidenceError}}. The original result remains here. Open Issue Packages to retry preservation.</p><button type="button" class="test-link" @click="openIssuePackage(run.packageLink.packageId,run.packageLink.sessionId)">Open package session</button></div></div><div v-if="run.error" class="test-message test-error">{{ run.error }}</div><div class="test-log-toolbar"><strong>Activity</strong><label class="test-check"><input v-model="wrap" type="checkbox"/>Wrap lines</label><label class="test-check"><input v-model="paused" type="checkbox"/>Pause view</label><button class="test-link" @click="refresh">Refresh</button></div><pre class="test-log" :class="{'test-wrap':wrap}" tabindex="0" aria-label="Test activity log">{{ log||'Waiting for output. The first run may need to download Go modules and compile the suite.' }}</pre><div class="test-log-toolbar"><strong>Test results</strong><label class="test-check"><input v-model="issuesOnly" type="checkbox"/>Failures only</label></div><div class="test-results"><div v-for="result in shownResults" :key="result.package+result.name"><span :class="'test-status status-'+result.status">{{ result.status }}</span><code>{{ result.name }}</code><small>{{ testDuration(result.elapsed) }}</small></div><p v-if="!shownResults.length" class="test-caption">{{ issuesOnly?'No failing test results recorded.':'Results appear as tests execute.' }}</p></div><p class="test-caption">Counts include suite and subtest events. Known configuration values are redacted; review logs before sharing. Canceling a test does not remove resources.</p><button v-if="run.status!=='running'" class="test-link test-danger" @click="confirmRemove('delete-run',run.id)">Delete this local result…</button></div><div v-else class="test-empty">Choose a run to inspect its results.</div></div>
- </div>
+ <TestLabActivity v-else-if="view==='activity'" :history="history" :runs="library.runs" :active-run="activeRun"
+  :pending="!!pending" v-model:wrap="wrap" v-model:issues-only="issuesOnly" @open="chooseRun" @refresh="refresh" @build="view='build'"
+  @stop="confirmStopRun" @remove="confirmRemove('delete-run', $event)"
+  @rename="(id, name) => action('rename-run', {id, name}, 'Result renamed.')"
+  @assign="(id, clusterId) => assignRecord('run', id, clusterId)" @notice="notice=$event" @error="error=$event"/>
  <div v-else-if="view==='saved'" class="test-stage"><div class="test-section-heading"><div><span class="test-eyebrow">READY TO REPEAT</span><h3>Good experiments deserve a second run.</h3><p>Saved test selections, pinned revisions, and optional Keychain configurations.</p></div><button class="test-button" @click="view='build';step=2">Save the current draft</button></div><div v-if="!library.plans.length" class="test-empty"><Icon name="folder"/><h4>A place for your go-to checks.</h4><p>Name a run in Set the target, then save it here for next time.</p></div><div v-for="group in planGroups" :key="group.id" class="test-saved-cluster-group"><h4 class="test-history-group">{{group.name}} <span>{{group.records.length}} saved plans</span></h4><div class="test-plan-grid"><article v-for="plan in group.records" :key="plan.id" class="test-form-card"><span class="test-eyebrow">{{ plan.hasConfig?'CONFIGURATION IN KEYCHAIN':'TEST PLAN' }}</span><LabRecordName :name="plan.name" :disabled="!!pending" label="Plan name" @save="action('rename-plan',{id:plan.id,name:$event},'Plan renamed.')"/><p>{{ plan.host }}</p><ClusterAssignment :cluster-id="plan.clusterId" :host="plan.host" :disabled="!!pending" @assign="assignRecord('plan',plan.id,$event)"/><div class="test-plan-meta"><span>{{ plan.selection.length }} selections</span><code>{{ short(plan.sha) }}</code></div><small>{{ date(plan.savedAt) }}</small><div class="test-plan-actions"><button class="test-button test-primary" :disabled="!!pending" @click="loadPlan(plan.id)">Use this plan <Icon name="arrow"/></button><button class="test-icon-button" :aria-label="'Delete plan '+plan.name" @click="confirmRemove('delete-plan',plan.id)"><Icon name="trash"/></button></div></article></div></div></div>
  <div v-else-if="view==='github'" class="test-stage">
   <div class="test-section-heading"><div><h3>GitHub Actions</h3><p>Authorize Runway and choose a private repository to browse its workflows.</p></div><span class="test-badge" role="status">{{ accountStatus }}</span></div>

@@ -32,6 +32,18 @@ Use [Issue Packages](issue-packages.md) to keep a larger issue investigation: wr
 
 Test runs and saved plans link to stable cluster IDs. **Clusters** shows the same results alongside that cluster's Cache Lab snapshots. Set a cluster nickname there or in either lab; every view uses the updated name while IDs, recorded targets, and versions remain visible. Activity and saved plans are grouped by cluster. Opening a result or snapshot from Clusters goes directly to that item in its lab.
 
+To investigate a newly failing test, open the later run in **Activity & results**.
+Under **Compare test results**, select a **Baseline run** with recorded results
+from the same cluster ID and target host. Each run shows its `rancher/tests`
+source SHA, the number of test selectors saved with the run, and its recorded
+result count.
+Expand the selection differences to check whether the two runs requested the
+same suites or methods.
+Filter for **Pass → fail** or **Fail → pass** to see transitions for matching
+Go packages and full test names. Tests observed in only one run are listed
+separately, which helps when the runs selected different suites or a run stopped
+early.
+
 Runway associates a known Rancher URL or pinned kubeconfig/context only when the match is unambiguous. Existing unlinked records are migrated using the same rule. If a hostname has been reused by multiple cluster histories, select the intended cluster explicitly. Renaming a cluster never moves files or changes credentials. Result and snapshot renames and deletions operate on the shared records, so changes appear everywhere.
 
 Destroy keeps this local history by default. Its separate **Test Lab** and **Cache Lab** cleanup options remove linked test results/logs and cache workspaces/snapshots only after infrastructure cleanup succeeds for the selected run. Failed or canceled destroys preserve history; active lab work is retained with a warning. Saved test plans and reusable cattle-config templates are retained. Historical cluster workspaces stay available after infrastructure is gone.
