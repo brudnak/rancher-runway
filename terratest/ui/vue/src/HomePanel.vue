@@ -3,6 +3,7 @@ import {computed,nextTick,onBeforeUnmount,onMounted,ref,watch} from 'vue';
 import Icon from './HelmLabIcon.vue';
 import ReleaseTrackers from './ReleaseTrackers.vue';
 import HomeLayoutPicker from './HomeLayoutPicker.vue';
+import HomeActiveSessions from './HomeActiveSessions.vue';
 import {homeLayout} from './home-preferences.mjs';
 import {homeBriefing} from './home-layout.mjs';
 import {dailyReadiness,dailyReadinessBusy,dailyReadinessError,changeDailyReadiness} from './daily-readiness-store.mjs';
@@ -49,8 +50,10 @@ watch(activeTab,tab=>{if(tab==='home')void refreshMyWork();});
    <div class="qh-main">
     <section v-for="section in sections" :key="section" class="qh-section" :class="{'qh-feature':section===sections[0]}" :aria-label="section==='continue'?'Continue working':'Readiness briefing'">
      <template v-if="section==='continue'">
-      <div class="qh-section-top"><div><span class="qh-eyebrow">Your recent work</span><h2>Continue working</h2></div><button class="qh-link" @click="setActivePanelTab('packages')">All packages <Icon name="arrow"/></button></div>
+      <div class="qh-section-top"><h2>Continue working</h2><button class="qh-link" @click="setActivePanelTab('packages')">All packages <Icon name="arrow"/></button></div>
+      <HomeActiveSessions :packages="issuePackageSummaries" @resume="openIssuePackage"/>
       <button v-if="resume" class="qh-resume" @click="setActivePanelTab(resume.id)"><span class="qh-icon"><Icon :name="resume.icon"/></span><span><small>Last workspace</small><strong>Return to {{resume.label}}</strong></span><Icon name="arrow"/></button>
+      <h3 v-if="recent.length" class="qh-eyebrow">Recent packages</h3>
       <div v-if="recent.length" class="qh-package-list"><button v-for="pkg in recent" :key="pkg.id" @click="openIssuePackage(pkg.id)"><span class="qh-package-mark"><Icon name="folder"/></span><span><strong>{{pkg.title}}</strong><small>{{pkg.cases?.length||0}} {{pkg.cases?.length===1?'test case':'test cases'}} · {{pkg.status?.replaceAll('_',' ')||'planning'}}</small></span><span class="qh-updated">{{observed(pkg.updatedAt)}}</span><Icon name="arrow"/></button></div>
       <div v-else class="qh-empty"><Icon name="folder"/><h3>Start with your milestone.</h3><p>Bring in your issues and give your test plans a home.</p><button class="qh-primary" @click="setActivePanelTab('my-work')">Choose a milestone <Icon name="arrow"/></button></div>
      </template>
