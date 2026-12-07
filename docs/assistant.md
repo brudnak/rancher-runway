@@ -45,7 +45,8 @@ If your client lists MCP prompts, look for **What should I test next?**, **Where
 | --- | --- |
 | “Does this PR appear in `2.16-head`?” | `verify_pr_build` checks the PR commit against the requested head. `inspect_image` reads digest and platform details. |
 | “What did we test last time for this issue?” | `list_packages` finds linked packages by issue URL. Read one by package ID for the current plan and session history, then pass its package ID and session ID together to read the cases and outcomes recorded in that session. |
-| “What automated coverage do we have?” | `find_tests` searches the saved Test Lab catalog. `test_history` returns recorded runs and, for a specific run ID, individual results. |
+| “What automated coverage do we have?” | `find_tests` searches the saved Test Lab catalog. |
+| “Which tests started failing after this run?” | `test_history` lists saved runs. Read both run IDs to see the recorded targets, `rancher/tests` revisions, selections and individual results. Compare runs with the same cluster ID and host, matching each test by package and full name. |
 | “What else is running, and what have I cleaned up?” | `list_runs` and `list_cluster_workspaces` read local records. `aws_inventory` and `linode_inventory` read live cloud resources. `cost_history` reads saved cleanup estimates. |
 | “How can I compare two SQL cache snapshots?” | `cache_snapshots` lists saved snapshots. The Cache Lab guide explains the desktop comparison workflow. |
 
