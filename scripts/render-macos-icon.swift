@@ -14,12 +14,18 @@ let iconsetDir = outputDir.appendingPathComponent("AppIcon.iconset")
 let basePNG = outputDir.appendingPathComponent("AppIcon-1024.png")
 let previewPNG = outputDir.appendingPathComponent("AppIcon-preview.png")
 let icnsPath = outputDir.appendingPathComponent("AppIcon.icns")
-let pngOutPath = (ProcessInfo.processInfo.environment["RANCHER_RUNWAY_ICON_PNG_OUT"] ?? ProcessInfo.processInfo.environment["HA_RANCHER_ICON_PNG_OUT"])
-    .flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0) }
-
-try FileManager.default.createDirectory(at: outputDir, withIntermediateDirectories: true)
-try? FileManager.default.removeItem(at: iconsetDir)
-try FileManager.default.createDirectory(at: iconsetDir, withIntermediateDirectories: true)
+let arguments = CommandLine.arguments.dropFirst()
+let pngOnly = arguments.first == "--png-only"
+let pngOutPath: URL?
+if pngOnly && arguments.count == 2, let path = arguments.last, !path.isEmpty {
+    pngOutPath = URL(fileURLWithPath: path)
+} else if arguments.isEmpty {
+    pngOutPath = (ProcessInfo.processInfo.environment["RANCHER_RUNWAY_ICON_PNG_OUT"] ?? ProcessInfo.processInfo.environment["HA_RANCHER_ICON_PNG_OUT"])
+        .flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0) }
+} else {
+    FileHandle.standardError.write(Data("Usage: render-macos-icon.swift [--png-only OUTPUT]\n".utf8))
+    exit(2)
+}
 
 guard let sourceImage = NSImage(contentsOf: sourcePNG) else {
     fatalError("failed to read source icon PNG at \(sourcePNG.path)")
@@ -59,11 +65,18 @@ if let pngOutPath {
 guard let pngData = bitmap.representation(using: .png, properties: [:]) else {
     fatalError("failed to render icon PNG")
 }
-try pngData.write(to: basePNG)
-try pngData.write(to: previewPNG)
 if let pngOutPath {
     try pngData.write(to: pngOutPath)
+    print("Rendered \(pngOutPath.path)")
 }
+if pngOnly {
+    exit(0)
+}
+
+try? FileManager.default.removeItem(at: iconsetDir)
+try FileManager.default.createDirectory(at: iconsetDir, withIntermediateDirectories: true)
+try pngData.write(to: basePNG)
+try pngData.write(to: previewPNG)
 
 let iconSizes: [(String, Int)] = [
     ("icon_16x16.png", 16),
@@ -104,6 +117,3 @@ if iconutil.terminationStatus != 0 {
 try? FileManager.default.removeItem(at: iconsetDir)
 try? FileManager.default.removeItem(at: basePNG)
 print("Rendered \(icnsPath.path)")
-if let pngOutPath {
-    print("Rendered \(pngOutPath.path)")
-}

@@ -106,8 +106,8 @@ fi
 printf '%s\n' "${repo_root}" > "${repo_root}/desktop/wails/repo_hint.txt"
 
 icon_png="${repo_root}/desktop/wails/build/appicon.png"
-if [[ "$(uname -s)" == "Darwin" && -x "${repo_root}/scripts/render-macos-icon.swift" ]]; then
-  RANCHER_RUNWAY_ICON_PNG_OUT="${icon_png}" "${repo_root}/scripts/render-macos-icon.swift"
+if [[ -x "${repo_root}/scripts/render-macos-icon.swift" ]]; then
+  "${repo_root}/scripts/render-macos-icon.swift" --png-only "${icon_png}"
 fi
 
 (

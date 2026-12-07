@@ -45,11 +45,18 @@ mkdir -p terratest/ui/static
 printf 'generated\n' > terratest/ui/static/control_panel.css
 printf 'generated\n' > terratest/ui/static/control_panel_header_vue.js
 `, 0o755)
+	write("scripts/render-macos-icon.swift", `#!/usr/bin/env bash
+set -euo pipefail
+[[ "$#" -eq 2 && "$1" == "--png-only" ]]
+mkdir -p "$(dirname "$2")"
+printf 'rendered\n' > "$2"
+`, 0o755)
 	write("tools/wails", `#!/usr/bin/env bash
 set -euo pipefail
 [[ -s "${RANCHER_RUNWAY_REPO}/terratest/ui/static/control_panel.css" ]]
 [[ -s "${RANCHER_RUNWAY_REPO}/terratest/ui/static/control_panel_header_vue.js" ]]
 [[ -s "${RANCHER_RUNWAY_REPO}/terratest/automation-output/go.mod" ]]
+[[ -s "${RANCHER_RUNWAY_REPO}/desktop/wails/build/appicon.png" ]]
 printf '%s\n' "$@" > "${RANCHER_RUNWAY_REPO}/wails-arguments.txt"
 `, 0o755)
 
