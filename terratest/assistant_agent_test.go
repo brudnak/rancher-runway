@@ -64,7 +64,7 @@ func TestAgentSavedWorkAndCatalogAreReadOnly(t *testing.T) {
 		}
 	}
 	write("issue-packages/.my-work.json", `{"config":{"milestone":9,"repo":"rancher/rancher","scope":"mine","user":"tester"},"issues":[{"number":42,"title":"Assigned case","body":"private sentinel"}]}`)
-	write("test-lab/library.json", `{"version":1,"runs":[{"id":"test-1","name":"Smoke","status":"running","error":"private sentinel"}]}`)
+	write("test-lab/library.json", `{"version":1,"runs":[{"id":"test-1","name":"Smoke","clusterId":"cluster-a","status":"running","selection":["pkg/TestGroup"],"results":[{"package":"pkg","name":"TestGroup/TestCase","status":"pass"}],"error":"private sentinel"}]}`)
 	write("cache-lab/library.json", `{"version":1,"snapshots":[{"id":"snapshot-1","name":"Before upgrade","notes":"private sentinel"}]}`)
 	p := &localControlPanel{}
 	for tool, want := range map[string]string{"my_work": "Assigned case", "test_history": "running", "cache_snapshots": "Before upgrade"} {
@@ -75,6 +75,30 @@ func TestAgentSavedWorkAndCatalogAreReadOnly(t *testing.T) {
 		data, _ := json.Marshal(result)
 		if !strings.Contains(string(data), want) || strings.Contains(string(data), "private sentinel") {
 			t.Fatalf("%s: %s", tool, data)
+		}
+	}
+	for _, id := range []string{"", "test-1"} {
+		result, err := p.agentRead(t.Context(), "test_history", agentArgs{RunID: id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows := result.(agentRow)["items"].([]agentRow)
+		if len(rows) != 1 || rows[0]["clusterId"] != "cluster-a" {
+			t.Fatalf("historical target missing: %v", rows)
+		}
+		selection, hasSelection := rows[0]["selection"]
+		results, hasResults := rows[0]["results"]
+		if id == "" {
+			if hasSelection || hasResults {
+				t.Fatalf("summary included individual results: %v", rows)
+			}
+			continue
+		}
+		selected, ok := selection.([]string)
+		recorded, recordedOK := results.([]testLabResult)
+		if !ok || len(selected) != 1 || selected[0] != "pkg/TestGroup" ||
+			!recordedOK || len(recorded) != 1 || recorded[0].Package != "pkg" || recorded[0].Name != "TestGroup/TestCase" {
+			t.Fatalf("detail missing selection or observed tests: %v", rows)
 		}
 	}
 	raw, _ := os.ReadFile(filepath.Join(root, "test-lab/library.json"))

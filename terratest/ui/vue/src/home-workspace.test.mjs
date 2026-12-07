@@ -42,6 +42,8 @@ test('tool discovery and resume navigation use real destinations and useful task
   assert.deepEqual(filterWorkspaceTools('SQL cache').map(tool => tool.id), ['clusters', 'cache', 'steve']);
   assert.deepEqual(filterWorkspaceTools('  K3s  LOCAL ').map(tool => tool.id), ['k3d']);
   assert.ok(filterWorkspaceTools('costs').some(tool => tool.id === 'destroy'));
+  assert.deepEqual(filterWorkspaceTools('compare test results').map(tool => tool.id), ['tests']);
+  assert.deepEqual(filterWorkspaceTools('compare image digest').map(tool => tool.id), ['images']);
   assert.deepEqual(filterWorkspaceTools('not-a-real-tool'), []);
   assert.equal(filterWorkspaceTools('').length, workspaceTools.length);
   for (const path of guidedPaths) for (const step of path.steps) assert.ok(resumableTab(step.tab));

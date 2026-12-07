@@ -3,8 +3,8 @@
   "home": {
     "id": "home",
     "label": "Home",
-    "description": "Open the tool guide, see workspace activity, or resume your last workspace.",
-    "keywords": "workspace navigation guide"
+    "description": "Resume active QA sessions, see workspace activity, or open the tool guide.",
+    "keywords": "workspace navigation guide resume active QA sessions continue working"
   },
   "workspaces": [
     {
@@ -76,8 +76,8 @@
       "group": "investigate",
       "icon": "boxes",
       "kind": "Read-only",
-      "description": "Rancher builds, image digests, and platform details.",
-      "keywords": "Prime registry digest tag SHA version Docker OCI"
+      "description": "Inspect Rancher builds and compare pinned image evidence.",
+      "keywords": "Prime registry digest tag SHA version Docker OCI platform mutable webhook inspection snapshot"
     },
     {
       "id": "pr-builds",
@@ -157,8 +157,8 @@
       "group": "local",
       "icon": "flask",
       "kind": "Validate",
-      "description": "Run validation tests and review results.",
-      "keywords": "test suite cattle config templates folders README documentation preflight validation GitHub Actions runner regression"
+      "description": "Run validation tests and compare results from the same cluster.",
+      "keywords": "test suite cattle config templates folders README documentation preflight validation GitHub Actions runner regression recovery baseline coverage"
     },
     {
       "id": "settings",
@@ -472,14 +472,14 @@
         "tests"
       ],
       "prompt": "Why did this test fail? Show the recorded results.",
-      "keywords": "test run fail failed failing failure passed outcome results Test Lab history",
+      "keywords": "test run fail failed failing failure passed outcome results Test Lab history compare regressions recoveries same cluster",
       "tools": [
         "test_history"
       ],
       "firstCall": {
         "tool": "test_history"
       },
-      "outcome": "Lists saved Test Lab runs. Pass a run ID to read its individual results."
+      "outcome": "Lists saved Test Lab runs. Read each run ID for its selection and package-qualified results. To compare two finished runs, check their cluster IDs and match the full package and test name. A missing or skipped result leaves the outcome unknown."
     },
     {
       "id": "find_automated_tests",

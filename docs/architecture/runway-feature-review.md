@@ -25,3 +25,18 @@ Testers can copy one registry build’s readiness evidence from the issue report
 ## R&D backlog
 
 Defer automatic “tested this build” claims. Runway can record a declared digest when a runtime ID is unavailable, and a runtime ID can describe different image content than a registry manifest digest. Capture comparable, role-specific runtime provenance before introducing match or mismatch verdicts. [Container observations](../../terratest/cluster_deployment_details.go) · [Registry observations](../../internal/prbuild/inspection.go)
+
+## December 7 follow-up vote
+
+The product and R&D reviewers proposed six changes. Three reviewers ranked their top three independently, awarding three, two and one point. The CEO selected the three highest totals for the local preview.
+
+| Proposal | Daily QA | Occasional user | Engineering | Total |
+| --- | ---: | ---: | ---: | ---: |
+| Compare two finished Test Lab runs on the same cluster | 3 | 1 | 3 | 7 |
+| Resume an active QA session directly from Home | 2 | 3 | 1 | 6 |
+| Pin and compare image inspections | 1 | 0 | 2 | 3 |
+| Show active QA sessions before single-cluster destruction | 0 | 2 | 0 | 2 |
+| Show readiness changes since the last completed scan with matching scope | 0 | 0 | 0 | 0 |
+| Copy issue-level QA guidance with its source | 0 | 0 | 0 | 0 |
+
+Daily QA and engineering put run comparison first because saved results already identify the package, full test name and test-source revision. The occasional-user reviewer prioritized resuming interrupted work, including sessions in packages outside the four most recent. That reviewer also favored showing which sessions would lose their cluster before deletion. The three lower-scoring proposals remain candidates for a future pass.

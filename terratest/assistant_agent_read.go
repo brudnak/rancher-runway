@@ -186,6 +186,7 @@ func (p *localControlPanel) agentRead(ctx context.Context, name string, a agentA
 				}
 				row := agentRow{"runId": r.ID, "name": r.Name, "clusterId": r.ClusterID, "status": r.Status, "startedAt": r.StartedAt, "finishedAt": r.FinishedAt, "ref": r.Ref, "sha": r.SHA}
 				if a.RunID != "" {
+					row["selection"] = r.Selection
 					row["results"] = r.Results
 				}
 				rows = append(rows, row)

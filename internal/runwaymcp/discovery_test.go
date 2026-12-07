@@ -25,6 +25,7 @@ func TestGoalsOfferAUsableFirstCall(t *testing.T) {
 		{"what did my AWS clusters cost?", "cost_history", "", nil},
 		{"review my Linode cleanup candidates", "linode_inventory", "", nil},
 		{"why did this test fail?", "test_history", "", nil},
+		{"compare two finished test runs for regressions", "test_history", "", nil},
 		{"open the SQL cache snapshots", "cache_snapshots", "", nil},
 		{"does https://github.com/rancher/rancher/pull/123 appear in 2.16-head?", "verify_pr_build", "pullRequest", "https://github.com/rancher/rancher/pull/123"},
 		{"v2.16-head", "find_builds", "query", "v2.16-head"},
