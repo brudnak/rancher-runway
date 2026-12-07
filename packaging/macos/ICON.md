@@ -8,7 +8,7 @@ The selected icon is **B — Lift**, approved on September 29, 2026. It was gene
 - `AppIcon.icns`: generated macOS icon family for release packaging.
 - `AppIcon-preview.png`: generated 1024-pixel preview.
 
-`scripts/render-macos-icon.swift` preserves the complete composition and exports opaque RGB images at fixed pixel sizes, independent of display scaling. `make app` regenerates both the release icon and the Wails app icon before building. `make setup` builds and installs the app. This follows [Apple's guidance](https://developer.apple.com/design/human-interface-guidelines/app-icons) to provide an opaque, full-bleed background and let the system mask its corners.
+`scripts/render-macos-icon.swift` preserves the complete composition and exports opaque RGB images at fixed pixel sizes, independent of display scaling. `make app` renders the Wails app icon from the approved artwork. Run `scripts/render-macos-icon.swift` to regenerate the release icon and preview when the artwork changes. `make setup` builds and installs the app. This follows [Apple's guidance](https://developer.apple.com/design/human-interface-guidelines/app-icons) to provide an opaque, full-bleed background and let the system mask its corners.
 
 ## Full-bleed correction
 
