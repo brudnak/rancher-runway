@@ -18,8 +18,10 @@ Three R&D agents investigated build evidence, reproducible handoff and cross-wor
 
 Keep My Work for intake, Issue Packages for preserved findings and Test Lab for execution. A case can already open its frozen test selection and receive run evidence. Keep Setup, Runs and Clusters for planning, monitoring and inspection. Steve Lab provisions its own k3d cluster and standalone K3D Lab has a separate entry. [Case automation](../issue-packages.md#link-a-case-to-test-lab) · [Workspace routes](../../terratest/ui/runway-capabilities.json)
 
-## R&D backlog
+## QA handoffs
 
-The board ranked **copy one registry build’s readiness evidence** second. The issue-level report has the observation time, platform and per-role PR verdicts a recipient needs. Third was **copy one completed reproduction case**. Today a tester trims a whole-session report. Use the frozen case and its own evidence if that handoff proves frequent. [Readiness report](../../terratest/ui/vue/src/IssueReadinessReport.vue) · [Session reports](../issue-packages.md#reports-and-portable-bundles)
+Testers can copy one registry build’s readiness evidence from the issue report and one recorded case from a completed reproduction session. Each action uses the selected build or case and includes the evidence available for it. [Build evidence](../issue-readiness.md#build-evidence) · [Case reports](../issue-packages.md#reports-and-portable-bundles)
+
+## R&D backlog
 
 Defer automatic “tested this build” claims. Runway can record a declared digest when a runtime ID is unavailable, and a runtime ID can describe different image content than a registry manifest digest. Capture comparable, role-specific runtime provenance before introducing match or mismatch verdicts. [Container observations](../../terratest/cluster_deployment_details.go) · [Registry observations](../../internal/prbuild/inspection.go)

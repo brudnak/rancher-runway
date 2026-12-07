@@ -1,11 +1,12 @@
 <script setup>
-import {computed,nextTick,ref,watch} from 'vue';
+import {computed,nextTick,onBeforeUnmount,ref,watch} from 'vue';
 import Icon from './HelmLabIcon.vue';
 import CaseEditor from './IssuePackageCaseEditor.vue';
+import {writeTextToClipboard} from './clipboard.js';
 import {CASE_OUTCOMES,packageDate,packagePlanProblem} from './issue-packages.mjs';
 import {caseStepProgress,changedCaseFields,evidenceForCase,nextCaseToCheck,outcomeLabel,resultForCase} from './issue-package-comparison.mjs';
 
-const props=defineProps({session:{type:Object,required:true},caseId:String,observation:{type:String,default:''},busy:Boolean,observationBlocked:Boolean,baseline:Object,caseDraft:Object,canEditCase:Boolean});
+const props=defineProps({session:{type:Object,required:true},caseId:String,observation:{type:String,default:''},busy:Boolean,observationBlocked:Boolean,baseline:Object,caseDraft:Object,canEditCase:Boolean,loadCaseReport:Function});
 const emit=defineEmits(['select-case','update:observation','mark-step','outcome','save-observation','logs','attach-evidence','run-automation','update-case-draft','save-case-details']);
 const heading=ref(null),expandedBaseline=ref(false),editingCase=ref(false),caseWriter=ref(null);
 const cases=computed(()=>props.session.cases||[]);
@@ -30,6 +31,38 @@ const unrun=computed(()=>cases.value.filter(item=>(resultForCase(props.session,i
 const stepMarker=id=>result.value?.steps?.find(item=>item.stepId===id);
 watch(()=>[props.session.id,props.caseId],()=>{expandedBaseline.value=false;editingCase.value=false;});
 watch(()=>JSON.stringify(activeCase.value),()=>{editingCase.value=false;});
+const copying = ref(false), copyMessage = ref(''), manualCopy = ref('');
+let copyRequest = 0;
+function resetCopy() {
+  copyRequest++;
+  copying.value = false;
+  manualCopy.value = '';
+  copyMessage.value = '';
+}
+watch([()=>props.session.id,()=>props.caseId], resetCopy);
+onBeforeUnmount(resetCopy);
+async function copyCaseReport() {
+  if (copying.value || props.busy) return;
+  resetCopy();
+  const current = copyRequest;
+  copying.value = true;
+  try {
+    const {markdown} = await props.loadCaseReport(props.caseId);
+    if (current !== copyRequest) return;
+    try {
+      await writeTextToClipboard(markdown);
+      if (current === copyRequest) copyMessage.value = 'Case report copied.';
+    } catch {
+      if (current !== copyRequest) return;
+      manualCopy.value = markdown;
+      copyMessage.value = 'Select the Markdown below to copy it manually.';
+    }
+  } catch (error) {
+    if (current === copyRequest) copyMessage.value = error.message;
+  } finally {
+    if (current === copyRequest) copying.value = false;
+  }
+}
 async function writeCase(){if(props.busy||!props.canEditCase)return;editingCase.value=true;await nextTick();caseWriter.value?.querySelector('.pce-steps textarea')?.focus({preventScroll:true});}
 async function advance(){if(!nextCase.value||props.busy)return;emit('select-case',nextCase.value.id);await nextTick();heading.value?.focus({preventScroll:true});}
 </script>
@@ -76,6 +109,11 @@ async function advance(){if(!nextCase.value||props.busy)return;emit('select-case
             <div v-if="active" class="px-outcomes" role="group" aria-label="Record case outcome"><button v-for="item in CASE_OUTCOMES.filter(item=>item.id!=='not-run')" :key="item.id" type="button" :data-outcome="item.id" :aria-pressed="result?.outcome===item.id" :disabled="busy||observationBlocked||writingCase" @click="$emit('outcome',item.id)"><Icon v-if="result?.outcome===item.id" name="check"/>{{item.label}}</button></div>
           </div>
           <section class="px-case-evidence" aria-label="Evidence for this case"><header><div><Icon name="layers"/><strong>{{evidence.length?`${evidence.length} ${evidence.length===1?'record':'records'} attached to this case`:'Evidence for this case'}}</strong></div><div v-if="active" class="px-evidence-actions"><button v-if="session.environment?.clusterId" type="button" class="px-link" :disabled="busy" @click="$emit('logs',{caseId:activeCase.id,stepId:''})"><Icon name="terminal"/>Get logs</button><button type="button" class="px-link" :disabled="busy" @click="$emit('attach-evidence',{caseId:activeCase.id})"><Icon name="plus"/>Attach evidence</button></div></header><ul v-if="evidence.length"><li v-for="item in evidence" :key="item.id"><Icon :name="item.kind==='pod-logs'?'terminal':item.kind==='cache-snapshot'?'database':'file'"/><span>{{item.name||'Written observation'}}<small v-if="item.stepId">Step {{(activeCase.steps||[]).findIndex(step=>step.id===item.stepId)+1}}</small></span></li></ul><p v-else class="px-hint">Attach a lab result, cache snapshot, log capture, or written observation. Session-wide evidence stays below.</p></section>
+          <div v-if="session.status==='completed'&&session.purpose==='reproduction'&&result?.outcome&&result.outcome!=='not-run'" class="px-case-copy">
+            <button type="button" :disabled="busy||copying" @click="copyCaseReport"><Icon name="copy"/>{{copying?'Copying…':'Copy case report'}}</button>
+            <span role="status">{{copyMessage}}</span>
+            <textarea v-if="manualCopy" aria-label="Case report Markdown" readonly rows="6" :value="manualCopy"/>
+          </div>
           <footer v-if="active" class="px-case-footer"><span v-if="nextCase">{{nextCase.blocked?'A blocked case is ready to revisit.':'Continue when you are ready. Your observation stays with this case.'}}</span><span v-else>{{unrun?'This is the last unrun case.':'No other unrun or blocked cases.'}}</span><button v-if="nextCase" type="button" :disabled="busy" @click="advance">{{nextCase.blocked?'Review blocked case':'Next unrun case'}}<Icon name="arrow"/></button></footer>
         </article>
         <aside v-if="baselineRecord" class="px-baseline" aria-label="Baseline observations for this case">
@@ -107,4 +145,5 @@ async function advance(){if(!nextCase.value||props.busy)return;emit('select-case
 @container execution (max-width:740px){.px-layout{grid-template-columns:1fr}.px-case-list{flex-direction:row;border-right:0;border-bottom:1px solid var(--runway-border);max-height:none;padding:10px;gap:5px}.package-execution .px-case-list button{min-width:180px;max-width:230px;flex-shrink:0}.package-execution .px-case-list button.selected{box-shadow:inset 0 -3px var(--runway-accent)}.px-current-case{padding:22px}.px-case-heading h4{font-size:18px}.px-baseline{padding:22px}}
 @container execution (max-width:480px){.px-toolbar{padding:17px;align-items:flex-start;flex-direction:column}.px-current-case{padding:17px}.px-case-heading{flex-wrap:wrap}.px-step{padding:14px}.px-observation-state{align-items:flex-start;flex-wrap:wrap;margin-top:7px}.px-step-footer{flex-wrap:wrap;gap:5px}.px-step-footer>.px-link{margin-left:0}.px-case-footer{flex-wrap:wrap}.px-step-progress{flex-wrap:wrap;gap:7px}.px-baseline{padding:17px}}
 @media(prefers-reduced-motion:reduce){.package-execution button,.px-step-progress>div>span{transition:none}}
+.px-case-copy{margin-top:20px;display:flex;align-items:center;flex-wrap:wrap;gap:10px}.px-case-copy span{font-size:11px;color:var(--runway-muted)}.px-case-copy textarea{box-sizing:border-box;width:100%;padding:10px;border:1px solid var(--runway-border);border-radius:8px;background:var(--runway-input);color:var(--runway-ink)}
 </style>
