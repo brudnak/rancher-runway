@@ -33,16 +33,24 @@ is only needed separately for the optional Steve Lab workflow.
 ### Switching from `make setup`
 
 Both `make setup` and Homebrew default to `/Applications/Rancher Runway.app`.
-If the development copy is present, wait for active operations to finish, quit
-it, and rename it to `Rancher Runway Dev.app` or move it out of Applications
-before installing the Cask. A copy installed with `INSTALL_DIR` on the Desktop
-can remain there. Open the Homebrew copy in Applications to use the release.
+Wait for active operations to finish and quit the desktop app. Leave the
+existing app in place and install the Cask. The installer verifies the existing
+bundle, stages it in Homebrew's temporary directory, and installs the release
+at the same path. It removes recognized Finder copies, the old
+`Rancher Runway Dev.app` name, and dated onboarding backups in that app
+directory. Homebrew reports the temporary directory if an installation fails.
+
+For later updates, run `brew upgrade --cask brudnak/tap/rancher-runway`.
+If an older install was manually moved or removed and Homebrew reports that
+the app source is missing, run `brew reinstall --cask --force brudnak/tap/rancher-runway`.
+Open the installed app and use **AI connections → Connect to Codex** to update
+a Codex connection that still launches the checkout's Wails build.
 
 Keep the development checkout and its configuration, Terraform state, and run
 records. Development builds use that checkout; packaged releases use a managed
 workspace under `~/Library/Application Support/Rancher Runway`. The first
-release launch does not import development runs. Use the development copy to
-manage those existing runs. Subsequent Homebrew upgrades preserve the managed
+release launch does not import development runs. You can still use the CLI
+from the checkout to manage those runs. Subsequent Homebrew upgrades preserve the managed
 workspace and its state.
 
 To bring over settings, open **Setup → Import config file** in the Homebrew app
@@ -64,10 +72,6 @@ the `helm` formula. Existing `helm@3` installations can remain alongside it;
 Runway prefers the unversioned Homebrew Helm installation. See the
 [requirements table](desktop-guide.md#requirements) for versions and the kubectl
 client/server compatibility constraint.
-
-Homebrew's [`--adopt` option](https://docs.brew.sh/Manpage#install-options-formulacask-)
-is for matching existing artifacts; a development build should be moved aside
-before installing a release.
 
 ### Identifying a build
 

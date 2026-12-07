@@ -23,6 +23,8 @@ func TestMCPLauncherPreservesWorkspaceOnReconnect(t *testing.T) {
 		{app, managed, true, []string{"mcp"}},
 		{app, root, true, []string{"mcp", "-repo", root}},
 		{app, managed, false, []string{"mcp", "-repo", managed}},
+		{root + "/desktop/wails/build/bin/" + appExecutable, "", true, []string{"-C", root, "run", "./cmd/rancher-runway", "mcp", "-repo", root}},
+		{root + "/desktop/wails/build/bin/" + appExecutable, managed, true, []string{"-C", root, "run", "./cmd/rancher-runway", "mcp", "-repo", managed}},
 		{"/usr/local/bin/rancher-runway", root, true, []string{"mcp", "-repo", root}},
 		{"/tmp/go-build1234/b001/exe/rancher-runway", root, true, []string{"-C", root, "run", "./cmd/rancher-runway", "mcp", "-repo", root}},
 	} {

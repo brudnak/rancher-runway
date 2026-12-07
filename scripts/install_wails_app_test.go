@@ -25,13 +25,38 @@ func TestInstallWailsAppReplacesAndRemovesReadOnlyBundles(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(repoRoot, "desktop", "wails", "build", "bin", "Rancher Runway.app")); !os.IsNotExist(err) {
 			t.Fatalf("attempt %d left source app behind: %v", attempt, err)
 		}
-		matches, err := filepath.Glob(filepath.Join(installDir, ".Rancher Runway.app.tmp.*"))
+		matches, err := filepath.Glob(filepath.Join(installDir, ".runway-install.*"))
 		if err != nil {
 			t.Fatalf("glob temporary apps: %v", err)
 		}
 		if len(matches) != 0 {
 			t.Fatalf("attempt %d left temporary apps: %v", attempt, matches)
 		}
+	}
+}
+
+func TestInstallWailsAppRestoresPreviousOnFailedMove(t *testing.T) {
+	repo := newFakeInstallerRepo(t)
+	t.Cleanup(func() { makeDirectoriesOwnerWritable(filepath.Join(repo, "desktop")) })
+	dir := filepath.Join(t.TempDir(), "Applications")
+	runFakeInstaller(t, repo, dir, "0")
+	app := filepath.Join(dir, "Rancher Runway.app")
+	t.Cleanup(func() { makeDirectoriesOwnerWritable(app) })
+	marker := filepath.Join(app, "previous-install")
+	if err := os.WriteFile(marker, []byte("previous"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	failMove := "#!/bin/sh\ncase \"$1\" in */incoming.app) exit 9 ;; esac\nexec /bin/mv \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(repo, "scripts", "mv"), []byte(failMove), 0755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("bash", filepath.Join(repo, "scripts", "install-wails-app.sh"))
+	cmd.Env = append(os.Environ(), "RANCHER_RUNWAY_INSTALL_DIR="+dir)
+	if err := cmd.Run(); err == nil {
+		t.Fatal("expected install to fail")
+	}
+	if data, err := os.ReadFile(marker); err != nil || string(data) != "previous" {
+		t.Fatalf("previous app was not restored: %v", err)
 	}
 }
 
@@ -52,6 +77,61 @@ func TestInstallWailsAppCanKeepReadOnlyBuildBundle(t *testing.T) {
 	}
 	if _, err := os.Stat(targetApp); err != nil {
 		t.Fatalf("keep-build option did not install target app: %v", err)
+	}
+}
+
+func TestInstallWailsAppCleansIdentifiedDuplicates(t *testing.T) {
+	repo := newFakeInstallerRepo(t)
+	dir := filepath.Join(t.TempDir(), "Applications")
+	runFakeInstaller(t, repo, dir, "0")
+	canonical := filepath.Join(dir, "Rancher Runway.app")
+	duplicate := filepath.Join(dir, ".Rancher Runway.before-onboarding-20261020T234602Z.app")
+	if err := os.Rename(canonical, duplicate); err != nil {
+		t.Fatal(err)
+	}
+	unrelated := filepath.Join(dir, "Rancher Runway copy.app")
+	if err := os.MkdirAll(unrelated, 0755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "Rancher Runway 2.app")
+	if err := os.Symlink(canonical, link); err != nil {
+		t.Fatal(err)
+	}
+	runFakeInstaller(t, repo, dir, "0")
+	t.Cleanup(func() { makeDirectoriesOwnerWritable(canonical) })
+	if _, err := os.Stat(duplicate); !os.IsNotExist(err) {
+		t.Fatalf("duplicate still present: %v", err)
+	}
+	for _, path := range []string{canonical, unrelated, link} {
+		if _, err := os.Stat(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestSourceInstallerLeavesCaskOwnedPathToHomebrew(t *testing.T) {
+	repo := newFakeInstallerRepo(t)
+	dir := filepath.Join(t.TempDir(), "Applications")
+	room := filepath.Join(t.TempDir(), "Caskroom")
+	receipt := filepath.Join(room, "rancher-runway", "2.0.0", "Rancher Runway.app")
+	if err := os.MkdirAll(filepath.Dir(receipt), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(dir, "Rancher Runway.app"), receipt); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("RUNWAY_TEST_CASKROOM", room)
+	if err := os.WriteFile(filepath.Join(repo, "scripts", "brew"), []byte("#!/bin/sh\ntest \"$1\" = --caskroom && echo \"$RUNWAY_TEST_CASKROOM\"\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("bash", filepath.Join(repo, "scripts", "install-wails-app.sh"))
+	cmd.Env = append(os.Environ(), "RANCHER_RUNWAY_INSTALL_DIR="+dir)
+	output, err := cmd.CombinedOutput()
+	if err == nil || !strings.Contains(string(output), "Homebrew manages") {
+		t.Fatalf("expected Homebrew upgrade guidance, got %v, %s", err, output)
+	}
+	if _, err := os.Stat(filepath.Join(repo, "desktop")); !os.IsNotExist(err) {
+		t.Fatal("unexpected development build")
 	}
 }
 
@@ -150,6 +230,15 @@ func newFakeInstallerRepo(t *testing.T) string {
 	if err := os.MkdirAll(scriptsDir, 0o755); err != nil {
 		t.Fatalf("create fake scripts directory: %v", err)
 	}
+	// Exercise the shell installer on Linux CI with a plist reader matching
+	// the macOS plutil invocation. On macOS use the real binary.
+	if runtime.GOOS != "darwin" {
+		reader := "#!/usr/bin/env python3\nimport plistlib, sys\nwith open(sys.argv[-1], 'rb') as f: print(plistlib.load(f)[sys.argv[2]])\n"
+		if err := os.WriteFile(filepath.Join(scriptsDir, "plutil"), []byte(reader), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", scriptsDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	for _, name := range []string{"install-wails-app.sh", "app-bundle-utils.sh"} {
 		data, err := os.ReadFile(name)
 		if err != nil {
@@ -165,7 +254,14 @@ set -euo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 app_name="${RANCHER_RUNWAY_APP_NAME:-Rancher Runway}"
 runtime_dir="${repo_root}/desktop/wails/build/bin/${app_name}.app/Contents/Resources/runtime"
-mkdir -p "${runtime_dir}/nested"
+contents="${runtime_dir%/Resources/runtime}"
+mkdir -p "${runtime_dir}/nested" "${contents}/MacOS"
+touch "${contents}/MacOS/Rancher Runway"
+chmod +x "${contents}/MacOS/Rancher Runway"
+cat > "${contents}/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.brudnak.rancher-runway</string></dict></plist>
+PLIST
 printf 'runtime\n' > "${runtime_dir}/nested/runtime.txt"
 chmod 0444 "${runtime_dir}/nested/runtime.txt"
 chmod 0555 "${runtime_dir}/nested" "${runtime_dir}"

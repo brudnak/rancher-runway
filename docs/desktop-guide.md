@@ -161,7 +161,7 @@ Restart the app after changing shell credentials so new launches inherit them.
 
 ## Desktop Workflow
 
-Choose **Connect AI** in the top bar to connect your own MCP client. It can check assignments, verify fixes, find an existing environment or prepare a reviewed AWS HA launch with the desktop window closed. [Connection and first questions](assistant.md#use-runway-from-your-own-ai)
+Choose **AI connections** in the top bar to connect your own MCP client. It can check assignments, verify fixes, find an existing environment or prepare a reviewed AWS HA launch with the desktop window closed. [Connection and first questions](assistant.md#use-runway-from-your-own-ai)
 
 Runway opens on **Home**, an overview of the workspace with live activity,
 guided workflows, and a searchable guide to every tool. Use the Home icon in

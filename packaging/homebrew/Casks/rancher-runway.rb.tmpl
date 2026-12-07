@@ -10,7 +10,20 @@ cask "rancher-runway" do
   depends_on macos: :monterey
   depends_on formula: ["hashicorp/tap/terraform", "helm", "kubernetes-cli", "gh"]
 
+  preflight_steps do
+    if_path_exists "Rancher Runway.app/Contents/Info.plist", base: :appdir do
+      run "/bin/bash", args: ["{{staged_path}}/Rancher Runway.app/Contents/Resources/app-bundle-utils.sh",
+                              "verify", "{{appdir}}/Rancher Runway.app"]
+      move "Rancher Runway.app", "previous-runway", source_base: :appdir, target_base: :temp, overwrite: false
+    end
+  end
+
   app "Rancher Runway.app"
+
+  postflight_steps do
+    run "/bin/bash", args: ["{{appdir}}/Rancher Runway.app/Contents/Resources/app-bundle-utils.sh",
+                            "cleanup", "{{appdir}}/Rancher Runway.app", "{{temp}}"]
+  end
 
   zap trash: [
     "~/Library/Application Support/Rancher Runway",

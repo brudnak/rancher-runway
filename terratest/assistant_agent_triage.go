@@ -104,6 +104,7 @@ func (p *localControlPanel) agentTriageMyWork(ctx context.Context, a agentArgs) 
 		out["packageLibraryError"] = "Local issue package coverage could not be read."
 	}
 	needsCheck, readyToVerify := 0, 0
+	var labeledForTesting []int
 	rows := make([]agentRow, 0, len(work.Items))
 	for i, issue := range work.Items {
 		key := dailyIssueKey(urls[i])
@@ -130,6 +131,11 @@ func (p *localControlPanel) agentTriageMyWork(ctx context.Context, a agentArgs) 
 		qaNone := prbuild.IssueQANone(issue)
 		if issue.State != "closed" && !qaNone {
 			tool, reason := "issue_readiness", "Check current linked fixes, workflow status and build evidence."
+			if label := prbuild.QATestingLabel(issue); label != "" {
+				row["testingLabel"] = label
+				labeledForTesting = append(labeledForTesting, issue.Number)
+				reason = "The issue is labeled for testing. Check its current project status and verify a build contains the fix."
+			}
 			if candidate {
 				tool, reason = "find_environment_for_fix", "The saved scan found a QA-ready build. Verify current evidence and find a matching environment."
 				readyToVerify++
@@ -151,7 +157,11 @@ func (p *localControlPanel) agentTriageMyWork(ctx context.Context, a agentArgs) 
 		rows = append(rows, row)
 	}
 	out["items"] = rows
-	out["pageSummary"] = agentRow{"assignments": len(rows), "savedCandidatesToVerify": readyToVerify, "needReadinessCheck": needsCheck}
+	summary := agentRow{"assignments": len(rows), "savedCandidatesToVerify": readyToVerify, "needReadinessCheck": needsCheck}
+	if len(labeledForTesting) > 0 {
+		summary["issuesLabeledForTesting"] = labeledForTesting
+	}
+	out["pageSummary"] = summary
 	return out, nil
 }
 

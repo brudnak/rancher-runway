@@ -48,6 +48,9 @@ func TestAgentTriageJoinsSavedEvidenceByIssueAndRespectsUpdates(t *testing.T) {
 			issue.URL = "" // Older snapshots can identify an issue by scope and number.
 		case 4:
 			entry.IssueURL = "https://github.com/rancher/other/issues/4"
+			issue.Labels = append(issue.Labels, struct {
+				Name string `json:"name"`
+			}{"status/to-test"})
 		case 5:
 			issue.State = "closed"
 		case 6:
@@ -97,6 +100,10 @@ func TestAgentTriageJoinsSavedEvidenceByIssueAndRespectsUpdates(t *testing.T) {
 	if items[3]["savedReadiness"].(agentRow)["available"] != false || items[3]["testPlan"].(agentRow)["packageCount"] != 0 {
 		t.Fatal("cross-repository evidence leaked", items[3])
 	}
+	labeled := out["pageSummary"].(agentRow)["issuesLabeledForTesting"].([]int)
+	if len(labeled) != 1 || labeled[0] != 4 || items[3]["testingLabel"] != "status/to-test" || action(3, 0)["tool"] != "issue_readiness" {
+		t.Fatal(out["pageSummary"], items[3])
+	}
 	for _, i := range []int{4, 5} {
 		if len(items[i]["nextActions"].([]agentRow)) != 0 {
 			t.Fatalf("inactive QA work suggested a live check: %v", items[i])
@@ -127,7 +134,7 @@ func TestAgentTriageColdStartAndLivePaging(t *testing.T) {
 		calls++
 		switch endpoint.Path {
 		case "user":
-			return radarResponse(t, "tester"), nil
+			return radarResponse(t, map[string]string{"login": "tester"}), nil
 		case "repos/rancher/rancher/issues":
 			if endpoint.Query().Get("assignee") != "tester" || endpoint.Query().Get("state") != "open" {
 				t.Fatal(endpoint)

@@ -23,6 +23,7 @@ func TestGoalsOfferAUsableFirstCall(t *testing.T) {
 		{"show run provisioning progress", "list_runs", "", nil},
 		{issue, "issue_readiness", "issueUrl", issue},
 		{"what did my AWS clusters cost?", "cost_history", "", nil},
+		{"review my Linode cleanup candidates", "linode_inventory", "", nil},
 		{"why did this test fail?", "test_history", "", nil},
 		{"open the SQL cache snapshots", "cache_snapshots", "", nil},
 		{"does https://github.com/rancher/rancher/pull/123 appear in 2.16-head?", "verify_pr_build", "pullRequest", "https://github.com/rancher/rancher/pull/123"},
@@ -40,6 +41,18 @@ func TestGoalsOfferAUsableFirstCall(t *testing.T) {
 				t.Errorf("first call = %v, want %s %s=%v", first, tc.tool, tc.key, tc.value)
 			}
 		})
+	}
+}
+
+func TestWorkspaceOverviewIncludesCleanupCostsAndQA(t *testing.T) {
+	for _, query := range []string{"", "show me what I can do here", "workspace overview"} {
+		want := map[string]bool{"linode_inventory": true, "aws_inventory": true, "cost_history": true, "triage_my_work": true}
+		for _, flow := range discover(query).(object)["workflows"].([]object) {
+			delete(want, flow["firstCall"].(object)["tool"].(string))
+		}
+		if len(want) != 0 {
+			t.Fatalf("%s omitted %v", query, want)
+		}
 	}
 }
 

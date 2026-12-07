@@ -50,6 +50,10 @@ func TestCostLedgerFullHistoryBeyondRecentLimit(t *testing.T) {
 	records[0].Warnings = []string{"RDS pricing unavailable"}
 	seedCostRecords(t, records)
 	history := discoverCostHistory()
+	summary, err := savedAWSCostSummary(t.Context())
+	if err != nil || summary["totals"] != history.Totals || summary["recordCount"] != history.RecordCount {
+		t.Fatalf("briefing costs differ from desktop history: %v, %v", summary, err)
+	}
 	if history.Error != "" || history.RecordCount != 245 || len(history.Entries) != 200 || history.Totals.Lifetime != 2450 {
 		t.Fatalf("full history mismatch: count=%d entries=%d total=%v error=%s", history.RecordCount, len(history.Entries), history.Totals.Lifetime, history.Error)
 	}
