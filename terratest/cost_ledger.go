@@ -1,10 +1,12 @@
 package test
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
 	"log"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -244,24 +246,13 @@ func discoverCostHistory() panelCostHistoryState {
 	state.Entries = []panelCostEntryView{}
 	days := map[string]*panelCostDay{}
 	now := time.Now()
-	year, week := now.ISOWeek()
 	for i, record := range records {
 		entry := record.panelCostEntryView
 		if i < state.EntryLimit {
 			state.Entries = append(state.Entries, entry)
 		}
-		state.Totals.Lifetime += entry.TotalCostUSD
 		local := entry.FinishedAt.Local()
-		if sameDay(local, now) {
-			state.Totals.Today += entry.TotalCostUSD
-		}
-		if local.Year() == now.Year() && local.Month() == now.Month() {
-			state.Totals.Month += entry.TotalCostUSD
-		}
-		entryYear, entryWeek := local.ISOWeek()
-		if entryYear == year && entryWeek == week {
-			state.Totals.Week += entry.TotalCostUSD
-		}
+		state.Totals.add(entry.TotalCostUSD, local, now)
 		if entry.FinishedAt.IsZero() {
 			continue
 		}
@@ -295,6 +286,65 @@ func discoverCostHistory() panelCostHistoryState {
 		return state.Daily[i].Date < state.Daily[j].Date
 	})
 	return state
+}
+
+func (t *panelCostHistoryTotals) add(cost float64, finished, now time.Time) {
+	t.Lifetime += cost
+	if sameDay(finished, now) {
+		t.Today += cost
+	}
+	if finished.Year() == now.Year() && finished.Month() == now.Month() {
+		t.Month += cost
+	}
+	year, week := now.ISOWeek()
+	if y, w := finished.ISOWeek(); y == year && w == week {
+		t.Week += cost
+	}
+}
+
+// The workspace briefing only needs columns present in every ledger version.
+// Opening read-only also lets a newly connected client inspect an older ledger.
+func savedAWSCostSummary(ctx context.Context) (agentRow, error) {
+	path, err := filepath.Abs(costLedgerPath())
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now()
+	var totals panelCostHistoryTotals
+	count := 0
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		if err != nil {
+			return nil, err
+		}
+		uri := url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro"}
+		db, err := sql.Open("sqlite", uri.String())
+		if err != nil {
+			return nil, err
+		}
+		defer db.Close()
+		rows, err := db.QueryContext(ctx, "SELECT finished_at, total_cost_usd FROM cost_estimates")
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var stamp string
+			var cost float64
+			if err := rows.Scan(&stamp, &cost); err != nil {
+				return nil, err
+			}
+			finished, err := time.Parse(time.RFC3339Nano, stamp)
+			if err != nil {
+				return nil, err
+			}
+			totals.add(cost, finished.Local(), now)
+			count++
+		}
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+	}
+	return agentRow{"source": "saved AWS cleanup estimates", "currency": "USD", "recordCount": count, "totals": totals, "updatedAt": now}, nil
 }
 
 func resetCostLedger() error {

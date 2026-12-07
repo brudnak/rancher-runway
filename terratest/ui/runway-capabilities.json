@@ -178,7 +178,7 @@
         "rancher-runway",
         "mcp"
       ],
-      "outcome": "Runs the local MCP server on standard I/O. Connect AI in the top bar supplies the command for this workspace."
+      "outcome": "Runs the local MCP server on standard I/O. AI connections in the top bar supplies the command for this workspace."
     },
     {
       "id": "discover_agent_tools",
@@ -206,7 +206,8 @@
         "tool": "connection_status",
         "arguments": {}
       },
-      "outcome": "Identifies the local workspace this client is reading."
+      "outcome": "Summarizes the connected workspace, local lifecycle activity, saved AWS cost estimates and available workflows.",
+      "starter": true
     },
     {
       "id": "triage_assigned_work",
@@ -228,7 +229,8 @@
           "live": true
         }
       },
-      "outcome": "Reads the current GitHub assignments with saved readiness evidence for the same issues, including the scope and freshness of those observations."
+      "outcome": "Reads the current GitHub assignments with saved readiness evidence for the same issues, including the scope and freshness of those observations.",
+      "starter": true
     },
     {
       "id": "prepare_fix_environment",
@@ -253,7 +255,8 @@
       "input": {
         "issueUrl": "GitHub issue URL"
       },
-      "outcome": "Checks the linked fixes, finds verified Linux/amd64 image pairs and compares the server digest against recorded AWS HA management clusters. A verified pair can be used to prepare a plan for review."
+      "outcome": "Checks the linked fixes, finds verified Linux/amd64 image pairs and compares the server digest against recorded AWS HA management clusters. A verified pair can be used to prepare a plan for review.",
+      "starter": true
     },
     {
       "id": "launch_rancher_head",
@@ -276,7 +279,8 @@
           "tag": "head"
         }
       },
-      "outcome": "Prepares a single AWS HA management Rancher in the shared Setup draft. Read the resolved plan, show the user the target and digests, then use the same review ID to start after approval."
+      "outcome": "Prepares a single AWS HA management Rancher in the shared Setup draft. Read the resolved plan, show the user the target and digests, then use the same review ID to start after approval.",
+      "starter": true
     },
     {
       "id": "check_issue_readiness",
@@ -334,7 +338,7 @@
       "firstCall": {
         "tool": "list_runs"
       },
-      "outcome": "Returns recorded run status and timestamps. Pass the run ID returned by start_environment to follow a specific run."
+      "outcome": "Shows the run’s last recorded status and update time. Check local lifecycle activity separately."
     },
     {
       "id": "verify_pull_request",
@@ -408,7 +412,25 @@
       "firstCall": {
         "tool": "aws_inventory"
       },
-      "outcome": "Reads owner- and run-scoped AWS resources and flags candidates for review."
+      "outcome": "Lists owner- and run-scoped resources, flags cleanup candidates, and directs you to AWS Inventory to review and confirm deletion.",
+      "starter": true
+    },
+    {
+      "id": "review_linode_cleanup",
+      "surface": "mcp",
+      "workspaces": [
+        "linode"
+      ],
+      "prompt": "Which Linode resources should I review for cleanup?",
+      "keywords": "Linode cleanup clean up inventory leftover instances LKE volumes NodeBalancers resources",
+      "tools": [
+        "linode_inventory"
+      ],
+      "firstCall": {
+        "tool": "linode_inventory"
+      },
+      "outcome": "Lists resources visible to the configured Linode account. Review an individual resource in Linode Resources before deleting it.",
+      "starter": true
     },
     {
       "id": "review_cleanup_costs",
@@ -416,7 +438,7 @@
       "workspaces": [
         "destroy"
       ],
-      "prompt": "What did my AWS clusters cost?",
+      "prompt": "Show my saved AWS spend estimates for this month and all time.",
       "keywords": "AWS cleanup cost costs spend estimates billing dollars pricing",
       "tools": [
         "cost_history"
@@ -424,7 +446,8 @@
       "firstCall": {
         "tool": "cost_history"
       },
-      "outcome": "Reads estimated USD costs recorded during AWS cleanup."
+      "outcome": "Reads estimated USD costs recorded during AWS cleanup.",
+      "starter": true
     },
     {
       "id": "review_cache_snapshots",
@@ -472,7 +495,8 @@
       "firstCall": {
         "tool": "find_tests"
       },
-      "outcome": "Searches the saved Test Lab catalog by suite, test, package or description."
+      "outcome": "Searches the saved Test Lab catalog by suite, test, package or description.",
+      "starter": true
     },
     {
       "id": "workspace_status",

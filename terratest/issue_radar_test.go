@@ -48,6 +48,9 @@ func radarRunner(t *testing.T, callback func(*url.URL) ([]byte, error)) imageloo
 			}
 		}
 		endpoint := args[len(args)-3]
+		if endpoint == "user" && args[len(args)-1] != "{login}" {
+			t.Fatal("gh must project a JSON object for the authenticated account")
+		}
 		parsed, err := url.Parse(endpoint)
 		if err != nil {
 			t.Fatal(err)

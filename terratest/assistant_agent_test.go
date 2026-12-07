@@ -3,6 +3,7 @@ package test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -13,6 +14,39 @@ import (
 
 	"github.com/brudnak/ha-rancher-rke2/internal/prbuild"
 )
+
+func TestAgentWorkspaceBriefingSeparatesHistoryFromLocalActivity(t *testing.T) {
+	t.Setenv("RANCHER_RUNWAY_WORKSPACE", t.TempDir())
+	p := &localControlPanel{}
+	if err := os.MkdirAll(p.runRecordsDir(), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p.runRecordPath("old"), []byte(`{"runId":"old","status":"ready"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ journal, status string }{
+		{"", "idle"}, {`{"setup":{"Running":false,"RunID":"old"}}`, "idle"},
+		{`{"setup":{"Running":true,"RunID":"old","PID":0}}`, "unverified"},
+		{fmt.Sprintf(`{"setup:now":{"Running":true,"RunID":"now","PID":%d,"Output":["private sentinel"]}}`, os.Getpid()), "running"},
+		{"incomplete", "unknown"},
+	} {
+		if tc.journal != "" {
+			if err := os.WriteFile(p.lifecycleStatePath(), []byte(tc.journal), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		brief, err := p.agentConnectionStatus(t.Context())
+		if err != nil || brief["localLifecycle"].(agentRow)["status"] != tc.status {
+			t.Fatalf("expected %s, got %v (%v)", tc.status, brief, err)
+		}
+		if data, _ := json.Marshal(brief); strings.Contains(string(data), "private sentinel") {
+			t.Fatal("lifecycle logs leaked into overview")
+		}
+	}
+	if _, err := os.Stat(costLedgerPath()); !os.IsNotExist(err) {
+		t.Fatal("workspace overview created a cost database")
+	}
+}
 
 func TestAgentSavedWorkAndCatalogAreReadOnly(t *testing.T) {
 	ws := t.TempDir()

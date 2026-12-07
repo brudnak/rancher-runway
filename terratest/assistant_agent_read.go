@@ -106,7 +106,7 @@ func (p *localControlPanel) agentRead(ctx context.Context, name string, a agentA
 	}
 	switch name {
 	case "connection_status":
-		return p.agentConnectionStatus()
+		return p.agentConnectionStatus(ctx)
 	case "issue_radar", "workspace_settings", "aws_inventory", "linode_inventory", "helm_charts":
 		return p.agentInventory(ctx, name, a)
 	case "my_work":
@@ -147,7 +147,10 @@ func (p *localControlPanel) agentRead(ctx context.Context, name string, a agentA
 				rows = append(rows, agentRow{"runId": r.RunID, "status": r.Status, "deploymentType": r.DeploymentType, "versions": r.RancherVersions, "createdAt": r.CreatedAt, "updatedAt": r.UpdatedAt})
 			}
 		}
-		return agentPage(rows, a.Offset), nil
+		page := agentPage(rows, a.Offset)
+		page["source"] = "saved run records"
+		page["statusMeaning"] = "Status at updatedAt. Use connection_status for local lifecycle activity. Cloud resources require a provider inventory check."
+		return page, nil
 	case "list_cluster_workspaces":
 		if err := p.readClusterWorkspaces(agentDataPath("cluster-workspaces.json")); err != nil {
 			return nil, err
@@ -213,14 +216,7 @@ func (p *localControlPanel) agentRead(ctx context.Context, name string, a agentA
 		}
 		return agentPage(rows, a.Offset), nil
 	case "cost_history":
-		if _, err := os.Stat(costLedgerPath()); os.IsNotExist(err) {
-			return agentRow{"currency": "USD", "recordCount": 0, "totals": panelCostHistoryTotals{}}, nil
-		}
-		s := discoverCostHistory()
-		if s.Error != "" {
-			return nil, errors.New(s.Error)
-		}
-		return agentRow{"currency": "USD", "recordCount": s.RecordCount, "totals": s.Totals, "updatedAt": s.UpdatedAt}, nil
+		return savedAWSCostSummary(ctx)
 	case "find_builds":
 		if a.Limit == 0 {
 			a.Limit = 8
@@ -289,7 +285,8 @@ func (p *localControlPanel) agentMyWork(ctx context.Context, a agentArgs) (*agen
 			c.Milestone = 0
 			backend := p.issueRadarBackend()
 			if c.User == "" {
-				if err := backend.githubGet(ctx, "user", ".login", &c.User); err != nil {
+				c.User, err = backend.authenticatedLogin(ctx)
+				if err != nil {
 					return nil, err
 				}
 			}

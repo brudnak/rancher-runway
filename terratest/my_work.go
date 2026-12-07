@@ -71,16 +71,28 @@ func normalizeMyWorkConfig(c myWorkConfig) (myWorkConfig, error) {
 	}
 	return c, nil
 }
+
+// gh --jq emits a string result as raw text. Project an object so githubGet
+// receives JSON for this request just as it does for milestones and issues.
+func (s *issueRadarService) authenticatedLogin(ctx context.Context) (string, error) {
+	var account struct{ Login string }
+	if err := s.githubGet(ctx, "user", "{login}", &account); err != nil {
+		return "", err
+	}
+	if !issueRadarLoginPattern.MatchString(account.Login) {
+		return "", fmt.Errorf("GitHub returned an invalid username")
+	}
+	return strings.ToLower(account.Login), nil
+}
+
 func (s *issueRadarService) pullMyWork(ctx context.Context, c myWorkConfig) (myWorkSnapshot, error) {
 	out := myWorkSnapshot{Config: c, GeneratedAt: time.Now().UTC(), Issues: []issueRadarIssue{}, Departed: []issueRadarIssue{}, History: []myWorkPoint{}}
 	if c.Scope == "mine" && c.User == "" {
-		if err := s.githubGet(ctx, "user", ".login", &c.User); err != nil {
+		login, err := s.authenticatedLogin(ctx)
+		if err != nil {
 			return out, err
 		}
-		if !issueRadarLoginPattern.MatchString(c.User) {
-			return out, fmt.Errorf("GitHub returned an invalid username")
-		}
-		out.Config.User = strings.ToLower(c.User)
+		out.Config.User = login
 	}
 	if err := s.githubGet(ctx, fmt.Sprintf("repos/%s/milestones/%d", c.Repo, c.Milestone), "{number,title,state,due_on}", &out.Milestone); err != nil {
 		return out, err

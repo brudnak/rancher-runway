@@ -199,6 +199,7 @@ build_signed_app() (
   mkdir -p "${app_path}/Contents/MacOS" "${app_path}/Contents/Resources"
   ditto "${release_plist}" "${app_path}/Contents/Info.plist"
   ditto "${release_icon}" "${app_path}/Contents/Resources/iconfile.icns"
+  ditto "${repo_root}/scripts/app-bundle-utils.sh" "${app_path}/Contents/Resources/app-bundle-utils.sh"
 
   plist_path="${app_path}/Contents/Info.plist"
   for app_arch in amd64 arm64; do

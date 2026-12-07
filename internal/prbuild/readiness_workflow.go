@@ -30,6 +30,16 @@ func readinessWorkflowState(value string) string {
 	}
 }
 
+// QATestingLabel identifies assignments worth a current workflow and build check.
+func QATestingLabel(issue Issue) string {
+	for _, label := range issue.Labels {
+		if readinessWorkflowState(label.Name) == "qa_ready" {
+			return label.Name
+		}
+	}
+	return ""
+}
+
 func summarizeReadinessWorkflow(r *Report) {
 	w := Workflow{State: "unknown", Title: "Workflow status unverified", Detail: "No current workflow status was returned. Confirm the issue is To Test or QA Working in GitHub."}
 	defer func() { r.Workflow = w }()

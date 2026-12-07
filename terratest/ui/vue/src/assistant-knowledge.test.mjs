@@ -13,7 +13,7 @@ test('local answers identify the corresponding shipped passage and navigable wor
     ['How do I export a portable bundle?', 'packages', 'docs/issue-packages.md#reports-and-portable-bundles', /export.*bundle/i],
     ['How do I browse GitHub Actions workflows?', 'tests', 'docs/test-lab.md#browse-existing-repository-workflows', /Browse workflows/],
     ['Which build includes my PR?', 'pr-builds', 'docs/desktop-guide.md#pr-image-check', /digest|commit|pull request/i],
-    ['How do I get started?', 'home', 'docs/desktop-guide.md#desktop-workflow', /Home|Connect AI/],
+    ['How do I get started?', 'home', 'docs/desktop-guide.md#desktop-workflow', /Home|AI connections/],
     ['How do I connect my local MCP client?', null, 'docs/assistant.md#use-runway-from-your-own-ai', /MCP|client|Codex/i],
   ];
   for (const [question, workspace, source, detail] of examples) {

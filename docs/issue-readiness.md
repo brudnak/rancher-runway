@@ -28,7 +28,7 @@ Unavailable registries can coexist with an available, proven build. Incomplete i
 
 ## Prepare an environment for the selected issue
 
-Open an issue in **My Work** or an **Issue Package** linked to GitHub, then use **Connect AI** to copy the prompt for that issue into your client. You can also ask from the client directly with the issue URL. The MCP tool `find_environment_for_fix` checks the linked fixes, proven Linux/amd64 image pairs and reachable, recorded AWS HA management clusters. The result distinguishes existing clusters with a matching live server digest from builds available for a new environment.
+Open an issue in **My Work** or an **Issue Package** linked to GitHub, then use **AI connections** to copy the prompt for that issue into your client. You can also ask from the client directly with the issue URL. The MCP tool `find_environment_for_fix` checks the linked fixes, proven Linux/amd64 image pairs and reachable, recorded AWS HA management clusters. The result distinguishes existing clusters with a matching live server digest from builds available for a new environment.
 
 If there is a verified pair, your AI can pass its exact references to `prepare_environment` and show the resolved AWS HA plan. Approval starts the reviewed plan. A broader evidence search is available with `expanded: true`. [Find an environment with a fix](assistant.md#find-an-environment-with-a-fix)
 
