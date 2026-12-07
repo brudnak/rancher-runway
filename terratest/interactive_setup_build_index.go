@@ -156,16 +156,10 @@ func (s *setupBuildIndex) report(ctx context.Context, path string, refresh bool)
 	return build, stale, err
 }
 
-func (s *setupBuildIndex) latest(ctx context.Context, refresh bool) (setupBuildIndexResponse, error) {
-	result := setupBuildIndexResponse{Builds: []setupIndexedBuild{}, Warnings: []string{}, SourceURL: setupIndexSource}
-	entry, stale, err := s.fetch(ctx, "README.md", refresh)
-	if err != nil {
-		return result, err
-	}
-	result.FetchedAt, result.Stale = entry.at, stale
-	_, section, ok := strings.Cut(string(entry.data), "### Prime heads")
+func setupHeadReportPaths(data []byte) ([]string, error) {
+	_, section, ok := strings.Cut(string(data), "### Prime heads")
 	if !ok {
-		return result, fmt.Errorf("build index is missing its Prime heads section")
+		return nil, fmt.Errorf("build index is missing its Prime heads section")
 	}
 	section, _, _ = strings.Cut(section, "### ")
 	paths := []string{}
@@ -175,7 +169,21 @@ func (s *setupBuildIndex) latest(ctx context.Context, refresh bool) (setupBuildI
 		}
 	}
 	if len(paths) == 0 || len(paths) > 16 {
-		return result, fmt.Errorf("build index has an unexpected number of release lines")
+		return nil, fmt.Errorf("build index has an unexpected number of release lines")
+	}
+	return paths, nil
+}
+
+func (s *setupBuildIndex) latest(ctx context.Context, refresh bool) (setupBuildIndexResponse, error) {
+	result := setupBuildIndexResponse{Builds: []setupIndexedBuild{}, Warnings: []string{}, SourceURL: setupIndexSource}
+	entry, stale, err := s.fetch(ctx, "README.md", refresh)
+	if err != nil {
+		return result, err
+	}
+	result.FetchedAt, result.Stale = entry.at, stale
+	paths, err := setupHeadReportPaths(entry.data)
+	if err != nil {
+		return result, err
 	}
 	var mu sync.Mutex
 	var workers sync.WaitGroup
@@ -281,7 +289,14 @@ func (s *interactiveServer) handleSetupBuildIndex(w http.ResponseWriter, r *http
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
 	var result setupBuildIndexResponse
-	if line == "" {
+	if query.Has("identity") {
+		identity, ok := parseSetupBuildIdentity(query.Get("identity"))
+		if !ok || line != "" || text != "" || exclude != "" {
+			http.Error(w, "enter a build tag or 7–40 hexadecimal commit characters", http.StatusBadRequest)
+			return
+		}
+		result, err = s.buildIndex.findIdentity(ctx, identity, query.Get("refresh") == "1")
+	} else if line == "" {
 		result, err = s.buildIndex.latest(ctx, query.Get("refresh") == "1")
 	} else {
 		result, err = s.buildIndex.history(ctx, line, query.Get("refresh") == "1")

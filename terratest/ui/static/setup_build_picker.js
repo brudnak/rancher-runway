@@ -62,6 +62,12 @@ function buildEvidence(build, escapeHtml) {
 }
 
 const historyPageSize = 5
+const matchPageSize = 20
+const buildIdentity = /^(?:v?2\.\d+\.\d+-([0-9a-f]{7,40})(?:-head)?|([0-9a-f]{7,40}))$/i
+const tagCommit = value => {
+  const match = buildIdentity.exec(value)
+  return (match?.[1] || match?.[2] || '').toLowerCase()
+}
 
 function mountHistory(section, { head, urlFor, days, refresh, signal, onPreview }) {
   const list = section.querySelector('ol')
@@ -167,7 +173,9 @@ export function pickRancherBuild(dialog, { endpoint, token, docker, label, versi
   // Only immutable reported images can be reused within this picker session.
   const verifiedReports = new Map()
   let request, detailRequest, expanded, selection = ''
-  let cards = []
+  let cards = [], identity = '', pageOffset = 0, nextPageOffset = 0
+  const historySearch = get('[data-search-history]')
+  const identityInput = () => search.value.trim().toLowerCase()
 
   const urlFor = params => {
     const url = new URL(endpoint, window.location.href)
@@ -192,7 +200,7 @@ export function pickRancherBuild(dialog, { endpoint, token, docker, label, versi
     return verified
   }
 
-  const showReview = (host, build, title, { focus = false, backToLatest } = {}) => {
+  const showReview = (host, build, title, { focus = false, backToLatest, requestedCommit } = {}) => {
     detailRequest?.abort()
     const current = detailRequest = new AbortController()
     const review = clone('[data-review-template]')
@@ -234,8 +242,19 @@ export function pickRancherBuild(dialog, { endpoint, token, docker, label, versi
         field('[data-reference]').textContent = verified.reference
         field('[data-evidence]').innerHTML = buildEvidence(verified, escapeHtml)
         status.textContent = verified.reference === currentVersion ? 'Image verified · Matches the version field' : 'Image verified'
+        const tagPrefix = tagCommit(build.version)
+        const needsLongerMatch = requestedCommit && requestedCommit.length > tagPrefix.length
+        const ossCommit = /^[a-f0-9]{40}$/i.test(verified.ossRevision) ? verified.ossRevision.toLowerCase() : ''
+        if (requestedCommit && ossCommit && !ossCommit.startsWith(requestedCommit)) {
+          status.textContent = 'The tag prefix matches, but the verified OSS commit differs from your search.'
+          return
+        }
+        if (needsLongerMatch) status.textContent += ossCommit
+          ? ' · Requested commit matches the observed OSS revision.'
+          : ` · Only the ${tagPrefix.length}-character tag prefix could be matched.`
         status.dataset.verified = 'true'
         use.textContent = verified.moving ? 'Use moving tag' : 'Use this build'
+        if (needsLongerMatch && !ossCommit) use.textContent = 'Use prefix match'
         use.disabled = false
         use.onclick = () => {
           if (current.signal.aborted) return
@@ -247,7 +266,7 @@ export function pickRancherBuild(dialog, { endpoint, token, docker, label, versi
         status.textContent = ''
         field('[data-detail-error-message]').textContent = cause.message
         error.hidden = false
-        field('[data-detail-retry]').onclick = () => showReview(host, build, title, { focus: true, backToLatest })
+        field('[data-detail-retry]').onclick = () => showReview(host, build, title, { focus: true, backToLatest, requestedCommit })
       }
     }
     verify()
@@ -271,10 +290,15 @@ export function pickRancherBuild(dialog, { endpoint, token, docker, label, versi
     const controller = new AbortController()
     expanded = { ...card, controller }
     toggle.setAttribute('aria-expanded', 'true')
+    panel.hidden = false
+    if (identity) {
+      expanded.previewedBuild = head
+      showReview(panel, head, 'Matching build', { requestedCommit: tagCommit(identity) })
+      return
+    }
     const preview = document.createElement('div')
     const history = clone('[data-history-template]')
     panel.replaceChildren(preview, history)
-    panel.hidden = false
     const previewBuild = (build, focus = true) => {
       const latest = build.version === head.version
       expanded.previewedBuild = build
@@ -327,11 +351,13 @@ export function pickRancherBuild(dialog, { endpoint, token, docker, label, versi
     status.textContent = `${matches.size} ${matches.size === 1 ? 'line' : 'lines'} · SUSE staging · ${ageText()}`
     const empty = get('[data-empty]')
     empty.hidden = matches.size > 0
-    empty.textContent = search.value.trim() ? 'No matching release lines. Try another version or webhook.'
+    empty.textContent = buildIdentity.test(identityInput()) ? 'No matching latest head. Choose Search history to find older builds.'
+      : search.value.trim() ? 'No matching release lines. Try another version or webhook.'
       : 'No builds reported in this date range. Try All dates or inspect an exact image below.'
   }
 
-  const loadIndex = async (refresh = false) => {
+  const loadIndex = async (refresh = false, offset = 0) => {
+    pageOffset = offset
     if (refresh) {
       indexCache.clear()
       verifiedReports.clear()
@@ -344,22 +370,47 @@ export function pickRancherBuild(dialog, { endpoint, token, docker, label, versi
     list.replaceChildren()
     list.setAttribute('aria-busy', 'true')
     get('[data-refresh]').disabled = true
-    for (const selector of ['[data-error]', '[data-warnings]', '[data-empty]']) get(selector).hidden = true
+    for (const selector of ['[data-error]', '[data-warnings]', '[data-empty]', '[data-match-pages]']) get(selector).hidden = true
     get('[data-index-note]').textContent = ''
     get('[data-skeleton]').hidden = false
     get('[data-spinner]').hidden = false
-    status.textContent = 'Loading release lines…'
+    get('[data-results-title]').textContent = identity ? 'Matching build tags' : 'Latest heads by release line'
+    status.textContent = identity ? 'Searching build history…' : 'Loading release lines…'
     try {
-      const data = await loadBuildIndex(urlFor({ catalog: '1', days: age.value }), current.signal, refresh)
+      const params = { catalog: '1', days: age.value }
+      if (identity) Object.assign(params, { identity, offset, limit: matchPageSize })
+      let data = await loadBuildIndex(urlFor(params), current.signal, refresh)
       if (current.signal.aborted) return
+      if (identity && offset > 0 && offset >= data.total) {
+        pageOffset = offset = Math.max(0, Math.floor((data.total - 1) / matchPageSize)) * matchPageSize
+        params.offset = offset
+        data = await loadBuildIndex(urlFor(params), current.signal)
+        if (current.signal.aborted) return
+      }
       cards = data.builds.map(makeCard)
       list.replaceChildren(...cards.map(card => card.row))
-      filterCards()
-      const previous = previousBuild && cards.find(card => card.head.line === previousBuild.line && !card.row.hidden)
+      if (identity) {
+        const count = cards.length && data.total > matchPageSize ? `${offset + 1}–${data.nextOffset} of ${data.total}` : data.total
+        status.textContent = `${count} matching ${data.total === 1 ? 'build' : 'builds'} · SUSE staging · ${ageText()}`
+        if (data.warnings?.length) status.textContent += ' · Partial history'
+        const empty = get('[data-empty]')
+        empty.hidden = cards.length > 0
+        empty.textContent = data.warnings?.length ? 'No matches in the available indexes. Some release lines could not be searched.'
+          : 'No matching build tags in this date range. Try All dates or a different tag or commit.'
+        nextPageOffset = data.nextOffset
+        get('[data-match-pages]').hidden = !offset && !data.more
+        get('[data-prev-page]').disabled = !offset
+        get('[data-next-page]').disabled = !data.more
+      } else {
+        filterCards()
+      }
+      const previous = previousBuild && cards.find(card =>
+        (identity ? card.head.reportPath === previousBuild.reportPath : card.head.line === previousBuild.line) && !card.row.hidden)
       if (previous && !direct.open) openLine(previous, refresh, previousBuild)
       get('[data-index-note]').textContent = data.stale
         ? 'Using a saved index because its source is unavailable. Refresh to try again.'
         : 'Build dates and webhook versions come from Webhook Ranch Hand.'
+      if (identity) get('[data-index-note]').textContent += ' Matches use the commit prefix in each build tag.'
       const warnings = get('[data-warnings]')
       warnings.hidden = !data.warnings?.length
       warnings.querySelector('ul').replaceChildren(...(data.warnings || []).map(message => {
@@ -367,7 +418,7 @@ export function pickRancherBuild(dialog, { endpoint, token, docker, label, versi
       }))
     } catch (cause) {
       if (current.signal.aborted) return
-      status.textContent = 'Release lines unavailable'
+      status.textContent = identity ? 'Build history unavailable' : 'Release lines unavailable'
       get('[data-error-message]').textContent = cause.message
       get('[data-error]').hidden = false
     } finally {
@@ -388,16 +439,33 @@ export function pickRancherBuild(dialog, { endpoint, token, docker, label, versi
     value.textContent = currentVersion
     target.append(' In this plan: ', value)
   }
-  age.value = '30'; search.value = ''
+  age.value = '30'; search.value = ''; historySearch.hidden = true
   const directImage = get('[data-direct-image]')
   directImage.value = currentVersion.includes('/') ? currentVersion : ''
   directImage.placeholder = `stgregistry.suse.com/rancher/${docker ? 'rancher' : 'rancher-server'}:v2.17.0-head`
   direct.open = false
   get('[data-close]').addEventListener('click', () => dialog.close(), options)
-  get('[data-refresh]').addEventListener('click', () => loadIndex(true), options)
-  get('[data-retry]').addEventListener('click', () => loadIndex(true), options)
+  get('[data-refresh]').addEventListener('click', () => loadIndex(true, pageOffset), options)
+  get('[data-retry]').addEventListener('click', () => loadIndex(true, pageOffset), options)
+  get('[data-prev-page]').addEventListener('click', () => loadIndex(false, Math.max(0, pageOffset - matchPageSize)), options)
+  get('[data-next-page]').addEventListener('click', () => loadIndex(false, nextPageOffset), options)
   age.addEventListener('change', () => loadIndex(), options)
+  get('[data-search-form]').addEventListener('submit', event => {
+    event.preventDefault()
+    if (buildIdentity.test(identityInput())) {
+      identity = identityInput()
+      loadIndex()
+    }
+  }, options)
   search.addEventListener('input', () => {
+    historySearch.hidden = !buildIdentity.test(identityInput())
+    if (identity) {
+      if (identity !== identityInput()) {
+        identity = ''
+        loadIndex()
+      }
+      return
+    }
     if (list.getAttribute('aria-busy') === 'false' && get('[data-error]').hidden) filterCards()
   }, options)
   const clearDirectPreview = () => {

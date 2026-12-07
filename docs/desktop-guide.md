@@ -111,6 +111,10 @@ in the **Last 30 days**, with the highest release line first. Filter the cards
 by line, head tag, or webhook version. Choose **Last 7 days**, **Last 90 days**,
 or **All dates** to change the window for both the cards and their histories.
 
+To find an older Prime build, enter its tag (for example, `v2.16.0-23c6e7c-head`) or 7–40 hexadecimal commit characters and choose **Search history**. A tag searches its release line. A commit searches the release lines in the Ranch Hand index. Both use the selected date window.
+
+Open a result to inspect its image. When the commit you entered is longer than the one printed in the tag, Runway checks the image’s OSS revision. A conflicting revision blocks selection. **Use prefix match** is available when only the tag prefix can be confirmed.
+
 Click a card or focus its header and press Enter or Space. The card opens with
 the build's image reference, build date, and system chart versions. Expand
 **Image and catalog details** for the digest, source commits, and pinned catalog

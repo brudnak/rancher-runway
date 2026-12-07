@@ -1,10 +1,22 @@
 <script setup>
 import {computed, ref, shallowRef} from 'vue';
 import {writeTextToClipboard} from './clipboard.js';
+import {digestReference} from './image-workspace.mjs';
 import {buildReadinessEvidence, imageLookupStatus, matchVerdict} from './issue-readiness-evidence.mjs';
 import Icon from './HelmLabIcon.vue';
 import ReadinessWorkflow from './ReadinessWorkflow.vue';
 const props=defineProps({report:{type:Object,required:true}});
+const emit=defineEmits(['inspect-image']);
+function buildImages(build) {
+  return ['server', 'agent'].map(role => {
+    const image = build[role];
+    const platform = image?.platform || props.report.platform;
+    const reference = image?.found && !image.error && platform
+      ? digestReference(image.reference, image.platformDigest)
+      : '';
+    return {role, image, inspection: reference ? {reference, platform} : null};
+  });
+}
 const qaLabel=computed(()=>({found:'QA template found on GitHub',draft:'QA template found on GitHub · needs details',not_found:'No QA template found on GitHub',unknown:'QA template check incomplete',not_required:'QA not required · QA/None'}[props.report.qa?.state]||'QA template check incomplete'));
 const safeLink=url=>{try{const u=new URL(url);return u.protocol==='https:'&&u.hostname==='github.com'&&!u.username&&!u.password;}catch{return false;}};
 const prState=pr=>pr.error?`Lookup failed: ${pr.error}`:pr.pull.merged?'Merged':pr.pull.draft&&pr.pull.state==='open'?'Draft · open':pr.pull.state==='closed'?'Closed without merging':'Open';
@@ -46,10 +58,13 @@ async function copyEvidence(build) {
         </div>
         <details>
           <summary>Image and PR evidence</summary>
-          <p><b>Server:</b> {{build.server?.reference}} <span>{{imageLookupStatus(build.server)}}</span></p>
-          <code v-if="build.server?.platformDigest">{{build.server.platformDigest}}</code>
-          <p><b>Agent:</b> {{build.agent?.reference}} <span>{{imageLookupStatus(build.agent)}}</span></p>
-          <code v-if="build.agent?.platformDigest">{{build.agent.platformDigest}}</code>
+          <div v-for="{role, image, inspection} in buildImages(build)" :key="role">
+            <p><b>{{role === 'server' ? 'Server' : 'Agent'}}:</b> {{image?.reference}} <span>{{imageLookupStatus(image)}}</span></p>
+            <code v-if="image?.platformDigest">{{image.platformDigest}}</code>
+            <button v-if="inspection" type="button" class="readiness-trigger"
+              :aria-label="`Inspect ${role} image ${image.reference} in Image Lookup`"
+              @click="emit('inspect-image', inspection)">Inspect {{role}} image</button>
+          </div>
           <ul>
             <li v-for="match in build.matches" :key="match.pr">
               <a v-if="match.pr" :href="match.pr" target="_blank" rel="noopener noreferrer">{{match.pr.replace('https://github.com/','').replace('/pull/','#')}}</a> · server {{matchVerdict(match.server)}} / agent {{matchVerdict(match.agent)}}

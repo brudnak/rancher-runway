@@ -740,19 +740,24 @@
       <button type="button" data-close aria-label="Close build picker">Close</button>
     </header>
     <div data-browse>
-      <div class="setup-picker-toolbar">
-        <label class="setup-picker-search"><span class="sr-only">Filter release lines by version or webhook</span><input data-search type="search" placeholder="Filter release lines by version or webhook…" maxlength="127" autocomplete="off" /></label>
+      <form class="setup-picker-toolbar" data-search-form>
+        <label class="setup-picker-search"><span class="sr-only">Filter release lines or search build history by tag or commit</span><input data-search type="search" placeholder="Release line, webhook, build tag or commit…" maxlength="127" autocomplete="off" /></label>
+        <button data-search-history type="submit" hidden>Search history</button>
         <label><span class="sr-only">Build dates</span><select data-age><option value="30">Last 30 days</option><option value="7">Last 7 days</option><option value="90">Last 90 days</option><option value="0">All dates</option></select></label>
         <button type="button" data-refresh>Refresh</button>
-      </div>
+      </form>
       <div class="setup-picker-view-heading">
-        <h3>Latest heads by release line</h3>
+        <h3 data-results-title>Latest heads by release line</h3>
         <div class="setup-picker-status"><span data-spinner class="setup-build-spinner" aria-hidden="true" hidden></span><p data-status role="status"></p></div>
       </div>
       <div data-error class="setup-picker-error" role="alert" hidden><p data-error-message></p><button type="button" data-retry>Try again</button></div>
       <div data-skeleton class="setup-picker-skeleton" aria-hidden="true" hidden><div></div><div></div><div></div></div>
       <div data-builds aria-label="Rancher builds"></div>
       <p data-empty class="setup-picker-empty" hidden></p>
+      <div data-match-pages class="setup-review-links" hidden>
+        <button data-prev-page type="button">Previous matches</button>
+        <button data-next-page type="button">Next matches</button>
+      </div>
       <details data-warnings class="setup-picker-warnings" hidden><summary>Some release lines could not be loaded</summary><ul></ul></details>
       <div class="setup-picker-provenance"><p data-index-note></p><a href="https://github.com/brudnak/webhook-ranch-hand" target="_blank" rel="noopener noreferrer">View source ↗</a></div>
       <details data-direct class="setup-picker-direct">
