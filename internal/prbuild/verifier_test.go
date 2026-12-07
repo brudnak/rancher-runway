@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/google/go-containerregistry/pkg/v1/remote/transport"
+	"github.com/google/go-containerregistry/pkg/v1/types"
 )
 
 const (
@@ -281,8 +282,9 @@ func TestPRBuildVerifierChecksEveryKnownRegistryAndDeduplicatesComparisons(t *te
 				Reference: request.Reference,
 				Digest:    "sha256:" + strings.Repeat("a", 64),
 				Platform:  prBuildPlatform,
-				Platforms: []imagelookup.Platform{{OS: "linux", Architecture: "amd64", Digest: "sha256:" + strings.Repeat("b", 64)}},
-				Config:    imagelookup.ImageConfig{Labels: labels},
+				MediaType: string(types.OCIImageIndex),
+				Platforms: []imagelookup.Platform{{OS: "linux", Architecture: "amd64", MediaType: string(types.OCIManifestSchema1), Digest: "sha256:" + strings.Repeat("b", 64)}},
+				Config:    imagelookup.ImageConfig{OS: "linux", Architecture: "amd64", Labels: labels},
 			}, nil
 		},
 		compare: func(_ context.Context, _ Target, base, head string) (GitHubCompare, error) {
@@ -360,7 +362,8 @@ func TestPRBuildVerifierOpenPRUsesHeadAndSkipsCompareForExactRevision(t *testing
 				Reference: request.Reference,
 				Digest:    "sha256:" + strings.Repeat("a", 64),
 				Platform:  prBuildPlatform,
-				Config: imagelookup.ImageConfig{Labels: map[string]string{
+				MediaType: string(types.OCIManifestSchema1),
+				Config: imagelookup.ImageConfig{OS: "linux", Architecture: "amd64", Labels: map[string]string{
 					imagelookup.SourceLabel:   "https://github.com/rancher/rancher",
 					imagelookup.RevisionLabel: prBuildTestHeadSHA,
 				}},

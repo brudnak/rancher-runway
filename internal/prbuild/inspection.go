@@ -106,6 +106,17 @@ func (s *Service) inspectImage(ctx context.Context, reference string) ImageResul
 		result.Match.Reason = "The registry lookup failed before provenance could be inspected."
 		return result
 	}
+	result.Found = true
+	if response.Reference != "" {
+		result.Reference = response.Reference
+	}
+	result.Digest = response.Digest
+	result.Platform, result.PlatformDigest = prBuildPlatformIdentity(response, prBuildPlatform)
+	if result.PlatformDigest == "" {
+		result.Error = "The registry did not confirm a selected image manifest for " + prBuildPlatform + "."
+		result.Match = CommitMatch{Verdict: "unknown", Reason: result.Error}
+		return result
+	}
 	for _, entry := range response.Config.Env {
 		key, value, ok := strings.Cut(entry, "=")
 		if !ok {
@@ -119,34 +130,10 @@ func (s *Service) inspectImage(ctx context.Context, reference string) ImageResul
 		}
 	}
 	labels := response.Config.Labels
-	result.Found = true
-	if response.Reference != "" {
-		result.Reference = response.Reference
-	}
-	result.Digest = response.Digest
-	result.PlatformDigest = prBuildSelectedPlatformDigest(response)
-	result.Platform = response.Platform
 	result.BuildVersion = imagelookup.SafeOCIProvenanceLabel(labels[imagelookup.VersionLabel])
 	result.SourceURL = imagelookup.SafeOCIProvenanceLabel(labels[imagelookup.SourceLabel])
 	result.Revision = imagelookup.SafeOCIProvenanceLabel(labels[imagelookup.RevisionLabel])
 	result.OSSRevision = imagelookup.SafeOCIProvenanceLabel(labels[imagelookup.OSSRevisionLabel])
 	result.Match = CommitMatch{Verdict: "unknown", Reason: "The image does not expose comparable GitHub provenance."}
 	return result
-}
-
-func prBuildSelectedPlatformDigest(response imagelookup.InspectResponse) string {
-	if len(response.Platforms) == 0 {
-		return response.Digest
-	}
-	wanted := strings.TrimSpace(response.Platform)
-	for _, platform := range response.Platforms {
-		candidate := platform.OS + "/" + platform.Architecture
-		if platform.Variant != "" {
-			candidate += "/" + platform.Variant
-		}
-		if candidate == wanted {
-			return platform.Digest
-		}
-	}
-	return ""
 }

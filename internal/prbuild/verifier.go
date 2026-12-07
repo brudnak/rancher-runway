@@ -248,8 +248,8 @@ func (s *Service) Verify(ctx context.Context, request VerifyRequest) (VerifyResp
 		return VerifyResponse{}, err
 	}
 	for index := range registries {
-		registries[index].PairAvailable = registries[index].Server.Found && registries[index].Agent.Found
 		registries[index].Status = prBuildRegistryStatus(registries[index])
+		registries[index].PairAvailable = registries[index].Status == "complete"
 	}
 
 	warnings := make([]string, 0, 3)

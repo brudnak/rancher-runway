@@ -14,6 +14,8 @@ const readinessDependencySHA = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 const readinessRancherSHA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 const readinessFixSHA = "cccccccccccccccccccccccccccccccccccccccc"
 
+const webhookFixtureDigest = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
 func readinessDependencyService(t *testing.T, files map[string]string, status string) *Service {
 	t.Helper()
 	return &Service{
@@ -39,7 +41,7 @@ func readinessDependencyService(t *testing.T, files map[string]string, status st
 			if req.Reference != "docker.io/rancher/rancher-webhook:v0.12.1-rc.6" {
 				t.Errorf("unexpected image %s", req.Reference)
 			}
-			return imagelookup.InspectResponse{Reference: req.Reference, Digest: "sha256:observed-webhook", Config: imagelookup.ImageConfig{Labels: map[string]string{imagelookup.SourceLabel: "https://github.com/rancher/webhook", imagelookup.RevisionLabel: readinessDependencySHA}}}, nil
+			return imagelookup.InspectResponse{Reference: req.Reference, Digest: webhookFixtureDigest, SelectedManifestDigest: webhookFixtureDigest, SelectedPlatform: "linux/amd64", Config: imagelookup.ImageConfig{Labels: map[string]string{imagelookup.SourceLabel: "https://github.com/rancher/webhook", imagelookup.RevisionLabel: readinessDependencySHA}}}, nil
 		},
 	}
 }
@@ -90,7 +92,7 @@ func TestReadinessWebhookPinnedChart(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := registries[0].Server.Match
-	if got.Verdict != "included" || got.ComponentDigest != "sha256:observed-webhook" || !strings.Contains(got.ChartURL, readinessDependencySHA) || registries[0].Agent.Match.Verdict != "not_applicable" {
+	if got.Verdict != "included" || got.ComponentDigest != webhookFixtureDigest || !strings.Contains(got.ChartURL, readinessDependencySHA) || registries[0].Agent.Match.Verdict != "not_applicable" {
 		t.Fatalf("server=%+v agent=%+v", got, registries[0].Agent.Match)
 	}
 	files[strings.ReplaceAll(path, "%2B", "+")+"values.yaml"] = "image:\n  repository: rancher/rancher-webhook\n  tag: v0.11.0\n"
