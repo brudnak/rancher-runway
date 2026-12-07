@@ -7,8 +7,8 @@ import HomeActiveSessions from './HomeActiveSessions.vue';
 import {homeLayout} from './home-preferences.mjs';
 import {homeBriefing} from './home-layout.mjs';
 import {dailyReadiness,dailyReadinessBusy,dailyReadinessError,changeDailyReadiness} from './daily-readiness-store.mjs';
-import {myWorkSnapshot,refreshMyWork,myWorkRefreshing,myWorkError} from './my-work-store.mjs';
-import {issuePackageSummaries,openIssuePackage} from './issue-packages-store.mjs';
+import {myWorkSnapshot,refreshMyWork,myWorkRefreshing,myWorkIssueError} from './my-work-store.mjs';
+import {issuePackageSummaries,openIssuePackage,packageSummariesLoad,refreshIssuePackageSummaries} from './issue-packages-store.mjs';
 import {myWorkRows,myWorkMetrics} from './my-work.mjs';
 import {openIssueReadiness} from './issue-readiness-store.mjs';
 import {activeTab,previousWorkspaceTab,state,bootPending,refreshError,refreshChecks,manualRefreshInFlight,setActivePanelTab} from './store.js';
@@ -28,6 +28,13 @@ const groups=computed(()=>toolGroups.map(group=>({...group,tools:filterWorkspace
 const sections=computed(()=>homeLayout.value==='ready'?['ready','continue']:['continue','ready']);
 const dateLabel=new Intl.DateTimeFormat(undefined,{weekday:'long',month:'long',day:'numeric'}).format(new Date());
 const observed=value=>value?new Date(value).toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):'';
+const retryingPackages = ref(false);
+async function retryPackages() {
+  retryingPackages.value = true;
+  try { await refreshIssuePackageSummaries(); }
+  catch { /* The local read error is shown with the retry action. */ }
+  finally { retryingPackages.value = false; }
+}
 async function findTools(){directoryOpen.value=true;await nextTick();searchInput.value?.focus();searchInput.value?.scrollIntoView({block:'center',behavior:'instant'});}
 function shortcut(event) {
   if (activeTab.value !== 'home' || event.key !== '/' || event.metaKey || event.ctrlKey || event.altKey) return;
@@ -43,7 +50,7 @@ watch(activeTab,tab=>{if(tab==='home')void refreshMyWork();});
 <template>
  <div class="quiet-home">
   <header class="qh-heading"><div><span class="qh-eyebrow">{{dateLabel}}</span><h1 id="home-title" tabindex="-1">Your work, in view.</h1><p>{{homeLayout==='ready'?'A clear view of what’s ready and what needs you.':'Pick up where you left off.'}}</p></div><details class="qh-customize"><summary><Icon name="sliders"/>Personalize Home</summary><div><HomeLayoutPicker name="home-layout-choice"/></div></details></header>
-  <p v-if="myWorkError||dailyReadinessError" class="qh-notice" role="status">{{myWorkError||dailyReadinessError}}</p>
+  <p v-if="myWorkIssueError||dailyReadinessError" class="qh-notice" role="status">{{myWorkIssueError||dailyReadinessError}}</p>
   <div v-if="snapshot.cloud.length||snapshot.localBusy||snapshot.stale||snapshot.checking" class="qh-activity" role="status"><Icon :name="snapshot.stale?'signal':'pulse'"/><span>{{snapshot.stale?'Workspace status may be out of date.':snapshot.checking?'Checking workspace…':snapshot.cloud.map(item=>item.label).join(' · ')||'Local operation running'}}<small v-if="snapshot.cloud.length&&!snapshot.stale">Keep Runway open while it finishes.</small></span><button v-if="snapshot.stale" :disabled="manualRefreshInFlight" @click="refreshChecks">Refresh</button><button v-else @click="setActivePanelTab(snapshot.cloud[0]?.tab||(state.steve?.operation?.running?'steve':snapshot.localBusy?'k3d':'runs'))">View activity <Icon name="arrow"/></button></div>
   <ReleaseTrackers/>
   <div class="qh-layout">
@@ -51,11 +58,16 @@ watch(activeTab,tab=>{if(tab==='home')void refreshMyWork();});
     <section v-for="section in sections" :key="section" class="qh-section" :class="{'qh-feature':section===sections[0]}" :aria-label="section==='continue'?'Continue working':'Readiness briefing'">
      <template v-if="section==='continue'">
       <div class="qh-section-top"><h2>Continue working</h2><button class="qh-link" @click="setActivePanelTab('packages')">All packages <Icon name="arrow"/></button></div>
+      <div v-if="packageSummariesLoad.error || retryingPackages" class="qh-notice">
+        <p role="status">{{ packageSummariesLoad.error || 'Loading local issue packages…' }}<template v-if="recent.length"> Showing the last loaded packages.</template></p>
+        <button type="button" class="qh-link" :disabled="retryingPackages" @click="retryPackages">Retry local packages</button>
+      </div>
       <HomeActiveSessions :packages="issuePackageSummaries" @resume="openIssuePackage"/>
       <button v-if="resume" class="qh-resume" @click="setActivePanelTab(resume.id)"><span class="qh-icon"><Icon :name="resume.icon"/></span><span><small>Last workspace</small><strong>Return to {{resume.label}}</strong></span><Icon name="arrow"/></button>
       <h3 v-if="recent.length" class="qh-eyebrow">Recent packages</h3>
       <div v-if="recent.length" class="qh-package-list"><button v-for="pkg in recent" :key="pkg.id" @click="openIssuePackage(pkg.id)"><span class="qh-package-mark"><Icon name="folder"/></span><span><strong>{{pkg.title}}</strong><small>{{pkg.cases?.length||0}} {{pkg.cases?.length===1?'test case':'test cases'}} · {{pkg.status?.replaceAll('_',' ')||'planning'}}</small></span><span class="qh-updated">{{observed(pkg.updatedAt)}}</span><Icon name="arrow"/></button></div>
-      <div v-else class="qh-empty"><Icon name="folder"/><h3>Start with your milestone.</h3><p>Bring in your issues and give your test plans a home.</p><button class="qh-primary" @click="setActivePanelTab('my-work')">Choose a milestone <Icon name="arrow"/></button></div>
+      <div v-else-if="packageSummariesLoad.status==='ready'" class="qh-empty"><Icon name="folder"/><h3>Start with your milestone.</h3><p>Bring in your issues and give your test plans a home.</p><button class="qh-primary" @click="setActivePanelTab('my-work')">Choose a milestone <Icon name="arrow"/></button></div>
+      <p v-else-if="!packageSummariesLoad.error && !retryingPackages" class="qh-caption" role="status">Loading local issue packages…</p>
      </template>
      <template v-else>
       <div class="qh-section-top"><div><span class="qh-eyebrow">{{briefing.available?'Saved observations':'Your next check'}}</span><h2>Ready to test</h2></div><button class="qh-link" :disabled="scanning||dailyReadinessBusy||!work" @click="changeDailyReadiness('scan')"><Icon name="refresh" :class="{'qh-spin':scanning}"/>{{scanning?'Scanning…':'Scan now'}}</button></div>

@@ -131,6 +131,45 @@ test('Home distinguishes local package read failures and recovers on return', as
   assert.match(host.textContent, /Start with your milestone/);
 });
 
+test('cold Home offers a local retry and only shows milestone onboarding for a verified empty library', async t => {
+  let finishLocal;
+  let issueReads = 0, packageReads = 0;
+  globalThis.fetch = async path => {
+    if (path === '/api/my-work') {
+      issueReads++;
+      return Response.json({snapshot: null});
+    }
+    assert.equal(path, '/api/issue-packages');
+    packageReads++;
+    return new Promise(resolve => {finishLocal = resolve;});
+  };
+  activeTab.value = 'home';
+  issuePackageSummaries.value = [];
+  const host = document.createElement('div');
+  const app = createApp(Home);
+  app.mount(host);
+  t.after(async () => {app.unmount(); await clearMyWorkState();});
+  await nextTick();
+  assert.match(host.textContent, /Loading local issue packages/);
+  assert.doesNotMatch(host.textContent, /Start with your milestone/);
+  finishLocal(new Response('Disk busy', {status: 500}));
+  await setImmediate();
+  assert.match(host.textContent, /Could not load local issue packages. Disk busy/);
+  assert.doesNotMatch(host.textContent, /Start with your milestone/);
+  const retry = [...host.querySelectorAll('button')].find(button => button.textContent === 'Retry local packages');
+  retry.click();
+  await nextTick();
+  assert.equal(retry.disabled, true);
+  assert.match(host.textContent, /Loading local issue packages/);
+  assert.doesNotMatch(host.textContent, /Start with your milestone/);
+  finishLocal(Response.json({packages: []}));
+  await setImmediate();
+  assert.match(host.textContent, /Start with your milestone/);
+  assert.doesNotMatch(host.textContent, /Retry local packages|Disk busy/);
+  assert.equal(issueReads, 1);
+  assert.equal(packageReads, 2);
+});
+
 test('a milestone pull reads newly created packages after an overlapping local Home read', async t => {
   let finishOriginal;
   const original = new Promise(resolve => {finishOriginal = resolve;});
