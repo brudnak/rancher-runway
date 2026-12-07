@@ -9,7 +9,7 @@ Object.assign(globalThis, { window, document: window.document, Element: window.E
 const { compileScript, parse } = await import("@vue/compiler-sfc");
 const hook = registerHooks({ load(url, context, next) {
   let source;
-  if (url.endsWith("/ImageLookupPanel.vue") || url.endsWith("/ImageLookupResultGroup.vue")) {
+  if (["/ImageLookupPanel.vue", "/ImageLookupResultGroup.vue", "/ImageInspectionDetails.vue", "/ImageInspectionComparison.vue"].some(path => url.endsWith(path))) {
     const { descriptor } = parse(readFileSync(new URL(url), "utf8"));
     source = compileScript(descriptor, { id: "lookup", inlineTemplate: true }).content;
   } else if (url.endsWith(".vue")) {
@@ -21,6 +21,7 @@ const hook = registerHooks({ load(url, context, next) {
 }});
 const { default: Panel } = await import("./ImageLookupPanel.vue");
 const { searchRegistryTags } = await import("./image-lookup-search.mjs");
+const { captureImageObservation, compareImageObservations } = await import("./image-inspection-evidence.mjs");
 const { createApp, nextTick } = await import("vue");
 hook.deregister();
 
@@ -147,4 +148,88 @@ test("older search APIs retry supported fields and expand only an empty moving s
   assert.equal(result.legacyRequestFallback, true);
   assert.equal(result.aliasFallbackExpanded, true);
   assert.equal(result.groups[0].tags[0].name, "v2.16.0-aaaaaaa-head");
+});
+
+test("pinning compares two observations of a moving tag without fetching the baseline again", async t => {
+  const digest = char => "sha256:" + char.repeat(64);
+  const first = {
+    digest: digest("a"), selectedManifestDigest: digest("1"), selectedPlatform: "linux/amd64",
+    platform: "linux/amd64",
+    platforms: [{ os: "linux", architecture: "amd64", digest: digest("1") }],
+    config: { os: "linux", architecture: "amd64", digest: digest("3"),
+      env: ['CATTLE_WEBHOOK_VERSION="1.0"'], labels: { "org.opencontainers.image.revision": "first-revision" } },
+  };
+  const second = {
+    ...first, digest: digest("b"), selectedManifestDigest: digest("2"),
+    platforms: [{ os: "linux", architecture: "amd64", digest: digest("2") }],
+    config: { ...first.config, env: [], labels: { "io.rancher.webhook.version": "1.1" } },
+  };
+  const otherPlatform = { ...second, selectedPlatform: "linux/arm64", config: { ...second.config, architecture: "arm64" } };
+  const replies = [first, second, otherPlatform];
+  const { host, calls } = mount(t, [group("rancher/rancher", 1)], (url, body) => {
+    assert.equal(url, "/api/images/inspect");
+    assert.equal(body.reference, "docker.io/rancher/rancher:v2.17-head");
+    assert.equal(body.platform, "linux/amd64");
+    return replies.shift();
+  });
+  const button = label => [...host.querySelectorAll("button")].find(b => b.textContent.trim() === label);
+  const comparison = () => host.querySelector('[aria-label="Compare inspections"]');
+  const field = name => [...comparison().querySelectorAll("tr")].find(tr => tr.querySelector("th")?.textContent.startsWith(name));
+  await search(host);
+  groups(host)[0].querySelector(".il-image-title").click();
+  await flush();
+  button("Pin this inspection").click();
+  await flush();
+  assert.match(comparison().textContent, /Inspection pinned/);
+  assert.equal(calls.length, 2);
+  host.querySelector('[aria-label="Close image details"]').click();
+  await flush();
+  groups(host)[0].querySelector(".il-image-title").click();
+  await flush();
+  assert.equal(calls.length, 3);
+  assert.equal(field("Reference digest").querySelector("span").textContent, "Changed");
+  assert.deepEqual([...field("Reference digest").querySelectorAll("td")].map(td => td.textContent), [first.digest, second.digest]);
+  assert.equal(field("Platform manifest digest").querySelector("span").textContent, "Changed");
+  assert.equal(field("Configuration digest").querySelector("span").textContent, "Unchanged");
+  assert.equal(field("Source revision").querySelector("span").textContent, "Unavailable");
+  assert.equal(field("OSS revision").querySelector("span").textContent, "Unavailable");
+  assert.deepEqual([...field("Webhook version").querySelectorAll("td")].map(td => td.textContent), ["1.0", "1.1"]);
+  button("Refresh details").click();
+  await flush();
+  assert.equal(calls.length, 4);
+  assert.match(comparison().textContent, /Requested linux\/amd64 · Observed linux\/arm64/);
+  assert.match(comparison().textContent, /does not confirm the requested platform/);
+  assert.equal(field("Configuration digest").querySelector("span").textContent, "Not compared");
+  assert.equal(field("Reference digest").querySelector("span").textContent, "Changed");
+  button("Pin current instead").click();
+  await flush();
+  assert.match(comparison().textContent, /Inspection pinned/);
+  button("Clear pin").click();
+  await flush();
+  assert.ok(button("Pin this inspection"));
+  assert.equal(calls.length, 4);
+});
+
+
+test("comparison honors the resolved manifest identity and confirmed ARM variant", () => {
+  const config = { os: "linux", architecture: "arm64", digest: "config-a" };
+  const response = {
+    reference: "rancher/rancher:head", digest: "index", config,
+    platforms: [{ ...config, variant: "v8", digest: "top-level-index" }],
+    selectedManifestDigest: "leaf-a", selectedPlatform: "linux/arm64/v8",
+  };
+  const first = captureImageObservation(response, "linux/arm64", "2026-01-01");
+  const second = captureImageObservation({
+    ...response, selectedPlatform: "linux/arm64/v9", selectedManifestDigest: "leaf-b",
+  }, "linux/arm64", "2026-01-02");
+  assert.equal(first.platform, "linux/arm64/v8");
+  assert.equal(first.manifest, "leaf-a");
+  const comparison = compareImageObservations(first, second);
+  assert.match(comparison.platformWarning, /different platforms/);
+  assert.equal(comparison.rows.find(row => row.key === "manifest").status, "Not compared");
+  const older = captureImageObservation({
+    ...response, selectedPlatform: undefined, selectedManifestDigest: undefined,
+  }, "linux/arm64", "2026-01-03");
+  assert.equal(older.manifest, "");
+  assert.match(compareImageObservations(first, older).platformWarning, /could not be confirmed/);
 });

@@ -77,6 +77,13 @@ func (s *Service) Inspect(ctx context.Context, request InspectRequest) (InspectR
 	if err != nil {
 		return InspectResponse{}, fmt.Errorf("read image manifest: %w", err)
 	}
+	// Digest identifies the resolved image, including when the reference points to nested indexes.
+	// The selected manifest has already been read into the remote image's manifest cache.
+	selectedDigest, err := image.Digest()
+	if err != nil {
+		return InspectResponse{}, fmt.Errorf("identify selected image manifest: %w", err)
+	}
+	response.SelectedManifestDigest = selectedDigest.String()
 	response.Config = ImageConfig{
 		Digest:       manifest.Config.Digest.String(),
 		Size:         manifest.Config.Size,
@@ -90,6 +97,7 @@ func (s *Service) Inspect(ctx context.Context, request InspectRequest) (InspectR
 		Cmd:          imageLookupBoundedStrings(configFile.Config.Cmd, 128, 8192),
 		History:      imageLookupBoundedHistory(configFile.History),
 	}
+	response.SelectedPlatform = selectedImagePlatform(response)
 	response.CreatedAt = response.Config.CreatedAt
 	response.PrimeHead = imageLookupInspectPrimeHead(parsed, configFile.Config.Labels)
 	if configFile.OS != "" && configFile.Architecture != "" {
@@ -117,6 +125,39 @@ func (s *Service) Inspect(ctx context.Context, request InspectRequest) (InspectR
 		response.BuildYAML, response.Warnings = s.findBuildYAML(ctx, image, response.Warnings)
 	}
 	return response, nil
+}
+
+// selectedImagePlatform returns only the platform supported by the selected config and
+// its exact manifest descriptor. A nested index may not expose that descriptor here.
+func selectedImagePlatform(response InspectResponse) string {
+	config := response.Config
+	if config.OS == "" || config.Architecture == "" || config.OS == "unknown" || config.Architecture == "unknown" {
+		return ""
+	}
+	platform := v1.Platform{OS: config.OS, Architecture: config.Architecture, Variant: config.Variant}
+	if response.Digest == response.SelectedManifestDigest {
+		return platform.String()
+	}
+	var selected string
+	for _, entry := range response.Platforms {
+		if entry.Digest != response.SelectedManifestDigest {
+			continue
+		}
+		if entry.OS != config.OS || entry.Architecture != config.Architecture ||
+			(config.Variant != "" && entry.Variant != "" && config.Variant != entry.Variant) {
+			return ""
+		}
+		platform.Variant = config.Variant
+		if entry.Variant != "" {
+			platform.Variant = entry.Variant
+		}
+		candidate := platform.String()
+		if selected != "" && selected != candidate {
+			return ""
+		}
+		selected = candidate
+	}
+	return selected
 }
 
 func (s *Service) FetchSourceBuildYAML(ctx context.Context, request SourceBuildYAMLRequest) (SourceBuildYAMLResponse, error) {

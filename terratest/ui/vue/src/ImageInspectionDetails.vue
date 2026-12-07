@@ -59,6 +59,7 @@
     </div>
 
     <div v-else-if="inspection" class="mt-4 grid gap-4">
+      <slot name="comparison" />
       <section id="il-overview" tabindex="-1" class="rounded-xl border border-zinc-200 bg-white p-4 dark:border-white/10 dark:bg-zinc-900/70">
         <div class="flex items-center justify-between gap-3">
           <h4 class="text-sm font-bold text-zinc-900 dark:text-zinc-100">Overview</h4>
@@ -342,6 +343,7 @@ import { computed, onBeforeUnmount, ref, watch } from "vue";
 import AppBuildStamp from "./AppBuildStamp.vue";
 import Icon from "./HelmLabIcon.vue";
 import { apiFetch } from "./store.js";
+import { environmentEntries, inspectionWebhook, objectEntries, platformReference } from "./image-inspection-evidence.mjs";
 import { digestReference, rancherBuildSource, readImageJSON } from "./image-workspace.mjs";
 import {
   optionalBoolean,
@@ -373,14 +375,6 @@ const sourceBuildCancelled = ref(false);
 
 const pinnedInspection = computed(() => digestReference(props.inspection?.reference || props.selectedReference, props.inspection?.digest));
 const platforms = computed(() => Array.isArray(props.inspection?.platforms) ? props.inspection.platforms : []);
-const platformReference = value => {
-  if (!value || typeof value !== "object") return "";
-  const os = String(value.os || value.OS || "").trim();
-  const architecture = String(value.architecture || value.arch || "").trim();
-  const variant = String(value.variant || "").trim();
-  if (!os || !architecture) return "";
-  return [os, architecture, variant].filter(Boolean).join("/");
-};
 const inspectPlatformOptions = computed(() => [...new Set([
   "linux/amd64",
   "linux/arm64",
@@ -528,7 +522,9 @@ const detailOverview = computed(() => {
     { label: "Repository", value: props.inspection.repository, mono: true },
     { label: "Build source", value: rancherBuildSource(props.inspection.primeHead?.source), title: props.inspection.primeHead?.source },
     { label: "Tag", value: props.inspection.tag, mono: true },
-    { label: "Selected platform", value: platformLabel(props.inspection.platform) || inspectPlatform.value, mono: true },
+    { label: "Requested platform", value: platformLabel(props.inspection.platform), mono: true },
+    { label: "Selected platform", value: props.inspection.selectedPlatform, mono: true },
+    { label: "Selected manifest digest", value: shortDigest(props.inspection.selectedManifestDigest), title: props.inspection.selectedManifestDigest, mono: true },
     {
       label: "Webhook version",
       value: webhookVersion.value?.value,
@@ -589,82 +585,9 @@ const configurationSummary = computed(() => [
   { label: "Config size", value: formatBytes(imageConfig.value.size) },
 ].filter(item => item.value && item.value !== "—"));
 
-const objectEntries = value => {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return [];
-  return Object.entries(value)
-    .map(([key, item]) => ({ key, value: item == null ? "" : typeof item === "string" ? item : JSON.stringify(item) }))
-    .sort((left, right) => left.key.localeCompare(right.key));
-};
-
 const configLabels = computed(() => objectEntries(imageConfig.value.labels));
-const configEnvironment = computed(() => {
-  const value = imageConfig.value.env;
-  if (Array.isArray(value)) return value.map(item => String(item));
-  return value == null || value === "" ? [] : [String(value)];
-});
-
-const webhookEnvironmentKeys = [
-  "CATTLE_RANCHER_WEBHOOK_VERSION",
-  "CATTLE_WEBHOOK_VERSION",
-  "RANCHER_WEBHOOK_VERSION",
-  "WEBHOOK_VERSION",
-];
-
-const parseEnvironmentEntry = entry => {
-  const rawEntry = String(entry ?? "");
-  const separator = rawEntry.indexOf("=");
-  if (separator <= 0) return null;
-  const key = rawEntry.slice(0, separator).trim();
-  if (!key) return null;
-  return {
-    key,
-    rawValue: rawEntry.slice(separator + 1),
-  };
-};
-
-const normalizeWebhookVersionDisplay = rawValue => {
-  const trimmed = String(rawValue ?? "").trim();
-  if (trimmed.length >= 2) {
-    const first = trimmed[0];
-    const last = trimmed[trimmed.length - 1];
-    if ((first === "\"" && last === "\"") || (first === "'" && last === "'")) {
-      return trimmed.slice(1, -1).trim();
-    }
-  }
-  return trimmed;
-};
-
-const webhookVersion = computed(() => {
-  const environment = configEnvironment.value
-    .map(parseEnvironmentEntry)
-    .filter(Boolean);
-
-  for (const key of webhookEnvironmentKeys) {
-    const match = environment.find(entry => entry.key === key);
-    const value = normalizeWebhookVersionDisplay(match?.rawValue);
-    if (match && value) {
-      return {
-        value,
-        rawValue: match.rawValue,
-        sourceKey: match.key,
-        sourceType: "environment variable",
-      };
-    }
-  }
-
-  const label = configLabels.value
-    .filter(entry => entry.key.toLowerCase().endsWith("webhook.version"))
-    .sort((left, right) => left.key.length - right.key.length || left.key.localeCompare(right.key))[0];
-  const value = normalizeWebhookVersionDisplay(label?.value);
-  return label && value
-    ? {
-        value,
-        rawValue: label.value,
-        sourceKey: label.key,
-        sourceType: "image label",
-      }
-    : null;
-});
+const configEnvironment = computed(() => environmentEntries(imageConfig.value.env));
+const webhookVersion = computed(() => inspectionWebhook(imageConfig.value));
 
 const commandLabel = value => Array.isArray(value) ? value.map(item => String(item)).join(" ") : value == null ? "" : String(value);
 const configEntrypoint = computed(() => commandLabel(imageConfig.value.entrypoint));

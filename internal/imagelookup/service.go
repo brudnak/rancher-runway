@@ -185,22 +185,24 @@ type SourceBuildYAMLProvenance struct {
 }
 
 type InspectResponse struct {
-	Reference  string      `json:"reference"`
-	Registry   string      `json:"registry"`
-	Repository string      `json:"repository"`
-	Tag        string      `json:"tag,omitempty"`
-	Digest     string      `json:"digest"`
-	MediaType  string      `json:"mediaType"`
-	CreatedAt  string      `json:"createdAt,omitempty"`
-	UploadedAt string      `json:"uploadedAt,omitempty"`
-	Platform   string      `json:"platform,omitempty"`
-	Platforms  []Platform  `json:"platforms"`
-	Size       int64       `json:"size"`
-	Config     ImageConfig `json:"config"`
-	Layers     []Layer     `json:"layers"`
-	BuildYAML  BuildYAML   `json:"buildYaml"`
-	PrimeHead  PrimeHead   `json:"primeHead"`
-	Warnings   []string    `json:"warnings"`
+	Reference              string      `json:"reference"`
+	Registry               string      `json:"registry"`
+	Repository             string      `json:"repository"`
+	Tag                    string      `json:"tag,omitempty"`
+	Digest                 string      `json:"digest"`
+	MediaType              string      `json:"mediaType"`
+	CreatedAt              string      `json:"createdAt,omitempty"`
+	UploadedAt             string      `json:"uploadedAt,omitempty"`
+	Platform               string      `json:"platform,omitempty"`
+	SelectedPlatform       string      `json:"selectedPlatform,omitempty"`
+	SelectedManifestDigest string      `json:"selectedManifestDigest,omitempty"`
+	Platforms              []Platform  `json:"platforms"`
+	Size                   int64       `json:"size"`
+	Config                 ImageConfig `json:"config"`
+	Layers                 []Layer     `json:"layers"`
+	BuildYAML              BuildYAML   `json:"buildYaml"`
+	PrimeHead              PrimeHead   `json:"primeHead"`
+	Warnings               []string    `json:"warnings"`
 }
 
 // imageLookupPrimeHead combines tag-derived classification with the OCI

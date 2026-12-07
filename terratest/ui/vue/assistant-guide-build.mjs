@@ -38,6 +38,7 @@ const selectedGuides = {
   'my-work': [['my-work', 'Release trackers', 'release tracker dates milestone plan import calendar']],
   'test-lab': [
     ['tests', 'Local workflow', 'run local tests suites test lab selections'],
+    ['tests', 'Connected cluster history', 'compare test results baseline run pass fail cluster target selectors'],
     ['tests', 'Configuration preflight', 'cattle config required suite'],
     ['tests', 'One-time GitHub App registration', 'connect link GitHub Actions private repository sign in'],
     ['tests', 'Browse existing repository workflows', 'GitHub Actions GHA workflow manual dispatch trigger private repository runner'],

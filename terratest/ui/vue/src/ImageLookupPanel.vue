@@ -331,7 +331,11 @@
           @inspect="inspectReference"
           @close="closeDetails"
           @copy="copyText"
-        />
+        >
+          <template #comparison>
+            <ImageInspectionComparison v-if="observation" v-model="baseline" :current="observation" />
+          </template>
+        </ImageInspectionDetails>
       </aside>
     </div>
 
@@ -350,11 +354,12 @@
 import AppBuildStamp from "./AppBuildStamp.vue";
 import { computed, nextTick, onMounted, onBeforeUnmount, ref, watch } from "vue";
 import { writeTextToClipboard } from "./clipboard.js";
-import { apiFetch, activeTab } from "./store.js";
+import { activeTab } from "./store.js";
 import Icon from './HelmLabIcon.vue';
 import ImageInspectionDetails from './ImageInspectionDetails.vue';
 import ImageWorkspaceHeader from './ImageWorkspaceHeader.vue';
-import { readImageJSON } from './image-workspace.mjs';
+import ImageInspectionComparison from './ImageInspectionComparison.vue';
+import { useImageInspection } from './use-image-inspection.mjs';
 
 import ImageLookupResultGroup from "./ImageLookupResultGroup.vue";
 import { primeMovingTagPattern, primeImmutableTagPattern } from "./image-tag-metadata.mjs";
@@ -410,15 +415,9 @@ const recentOnly = ref(false);
 const resultSort = ref("fast");
 const resultSortTouched = ref(false);
 
-const selectedReference = ref("");
-const inspectPlatform = ref("linux/amd64");
-const inspectLoading = ref(false);
-const inspectError = ref("");
-const inspection = ref(null);
 const copyNotice = ref("");
 
 let searchController = null;
-let inspectController = null;
 let copyNoticeTimer = null;
 
 watch([
@@ -671,6 +670,11 @@ const {
   buildSourceFilter, buildSources, checkingSources, sourceCandidates,
   uncheckedSources, failedSources, checkSources, displayGroups, recordInspection,
 } = useImageBuildSources(candidateGroups, searchResponse);
+const {
+  selectedReference, inspectPlatform, inspectLoading, inspectError, inspection,
+  observation, baseline, detailVisible, detailPanel, detailFocus, recentInspections,
+  inspectReference, closeDetails, reopenInspection,
+} = useImageInspection(searched, searchLoading, recordInspection);
 
 const visibleTagCount = computed(() => displayGroups.value.reduce((total, group) => total + group.visibleTags.length, 0));
 const totalMatched = computed(() => groups.value.reduce((total, group) => total + Number(group?.matched || 0), 0));
@@ -735,7 +739,6 @@ const searchedAtLabel = computed(() => {
   return Number.isNaN(date.getTime()) ? String(value) : `Searched ${date.toLocaleTimeString()}`;
 });
 
-const detailVisible = computed(() => Boolean(selectedReference.value || inspectLoading.value || inspectError.value || inspection.value));
 const normalizeCustomRepository = value => String(value || "")
   .trim()
   .replace(/^docker:\/\//i, "")
@@ -896,61 +899,6 @@ const inspectTag = tag => {
   inspectReference(reference);
 };
 
-const inspectReference = async reference => {
-  reference = String(reference || "").trim();
-  if (!reference) return;
-
-  if (!detailVisible.value) inspectTrigger = document.activeElement;
-  if (!searched.value && !searchLoading.value) detailFocus.value = true;
-  inspectController?.abort();
-  const controller = new AbortController();
-  inspectController = controller;
-  const platform = inspectPlatform.value;
-  selectedReference.value = reference;
-  inspectLoading.value = true;
-  inspectError.value = "";
-  inspection.value = null;
-  await nextTick();
-  detailPanel.value?.focus({preventScroll:true});
-  if (window.innerWidth < 1100) detailPanel.value?.scrollIntoView({block:"start"});
-
-  try {
-    const payload = await readImageJSON(signal => apiFetch("/api/images/inspect", {
-      method: "POST",
-      signal,
-      body: JSON.stringify({
-        reference,
-        platform,
-        includeBuildYaml: true,
-      }),
-    }), controller, "Image inspection", 100000);
-    if (disposed || inspectController !== controller || controller.signal.aborted) return;
-    if (!payload || typeof payload !== "object" || Array.isArray(payload) || !payload.digest) throw new Error("The image inspection returned an invalid response. Try again.");
-    inspection.value = { ...payload, reference: payload.reference || reference };
-    recordInspection(reference, platform, payload);
-    recentInspections.value = [{reference, platform}, ...recentInspections.value.filter(item => item.reference !== reference || item.platform !== platform)].slice(0,5);
-  } catch (error) {
-    if (!disposed && inspectController === controller && error?.name !== "AbortError") {
-      inspectError.value = error instanceof Error ? error.message : "Image inspection failed.";
-    }
-  } finally {
-    if (inspectController === controller) {
-      inspectLoading.value = false;
-    }
-  }
-};
-
-const closeDetails = () => {
-  inspectController?.abort();
-  inspectController = null; detailFocus.value = false;
-  if (inspectTrigger?.isConnected && activeTab.value === "images") inspectTrigger.focus({preventScroll:true});
-  inspectTrigger = null;
-  inspectLoading.value = false;
-  inspectError.value = "";
-  inspection.value = null;
-  selectedReference.value = "";
-};
-
 const copyText = async (value, successMessage) => {
   value = String(value || "");
   if (!value) return;
@@ -968,12 +916,11 @@ const copyText = async (value, successMessage) => {
   }, 2600);
 };
 
-const advancedOpen = ref(false), detailFocus = ref(false), searchInput = ref(null), detailPanel = ref(null), recentInspections = ref([]), searchCancelled = ref(false), searchElapsed = ref(0);
-let disposed = false, inspectTrigger = null, searchTimer;
+const advancedOpen = ref(false), searchInput = ref(null), searchCancelled = ref(false), searchElapsed = ref(0);
+let disposed = false, searchTimer;
 watch(searchLoading, value => { clearInterval(searchTimer); searchElapsed.value=0; if(value) { const start=Date.now(); searchTimer=setInterval(()=>{searchElapsed.value=Math.floor((Date.now()-start)/1000);},1000); } });
 function cancelSearch() { searchController?.abort(); searchController=null; searchLoading.value=false; searchCancelled.value=true; }
 function compactReference(value) { const last=value.split('/').pop(); return last.length > 55 ? last.slice(0,52)+'…' : last; }
-function reopenInspection(item) { inspectPlatform.value=item.platform; inspectReference(item.reference); }
 function browseHeads() { applyQuickFilter('head'); if(!searched.value && !searchLoading.value) searchImages(); }
 async function preparePrimeSearch() { applyQuickFilter('prime-head'); query.value=''; await nextTick(); searchInput.value?.focus(); }
 async function prepareExactSearch() { query.value=''; quickFilter.value='all'; await nextTick(); searchInput.value?.focus(); }
@@ -985,7 +932,6 @@ onBeforeUnmount(() => {
   disposed=true; clearInterval(searchTimer);
   window.removeEventListener("rancher-control-panel:inspect-image",receiveInspection); window.removeEventListener("keydown",lookupShortcut);
   searchController?.abort();
-  inspectController?.abort();
   window.clearTimeout(copyNoticeTimer);
 });
 </script>

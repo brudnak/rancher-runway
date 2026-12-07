@@ -172,6 +172,11 @@ guided workflows, and a searchable guide to every tool. Use the Home icon in
 the top bar to return at any time, or resume your last workspace from Home.
 Press `/` on Home to find a tool by name or task.
 
+In **Continue working**, **Active QA sessions** lists unfinished sessions across
+all your issue packages, newest start first. Choose **Resume** to open that
+session's cases and evidence. Expand the list to see older sessions, or use the
+recent package list to open a package overview.
+
 The navigation groups workspaces into **Deploy & operate**, **Investigate**, and
 **Local tools**, using the same catalog as Home. Open a group to browse its tools,
 or use **Jump to…** (`⌘J` on macOS, `Ctrl+J` elsewhere) to search every workspace
@@ -396,9 +401,20 @@ builds without a Docker daemon or `skopeo` command line workflow.
 The search workspace keeps advanced filters in **Refine the search**, presents
 build identity in expandable rows, and opens metadata in a split or expanded
 inspector. Copy a digest-pinned reference to preserve the inspected image. The
-last five successful inspections remain available for the current session;
-press `/` while this tab is active to focus search. Searches and inspections
+recent list keeps up to five reference and platform pairs. Opening one looks
+up the reference again. Press `/` while this
+tab is active to focus search. Searches and inspections
 can be cancelled and have bounded request times.
+
+To see whether a tag moved, choose **Pin this inspection** in **Compare
+inspections**, then refresh the same tag or inspect another reference. The
+comparison keeps the original observation in memory and shows each reference,
+observation time and digest. For an image index, Runway confirms the platform
+using the selected image's configuration and its exact manifest descriptor.
+When the platforms match, the comparison also covers available manifest and
+configuration digests, source revisions and webhook versions. Different or
+unconfirmed platforms limit the comparison to the reference digest. Missing
+evidence is marked **Unavailable**. **Clear pin** ends the comparison.
 
 Each repository initially shows up to 20 matching tags. **Show more** reveals the next batch from the loaded results. Filters and sorting apply across the matching tags, including those you have yet to expand.
 
