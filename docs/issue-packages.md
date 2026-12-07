@@ -71,6 +71,8 @@ Checking a step does not automatically capture logs. Issue Packages does not run
 
 ## Reports and portable bundles
 
+In a completed reproduction session, select a case with a recorded outcome and choose **Copy case report**. The Markdown includes the case definition from that session, its outcome, the recorded environment versions and evidence attached to that case or its steps.
+
 **Copy Markdown for GitHub** in the test plan saves the current edits and copies a template with a linked P0 case table, expandable case details, back-to-top links, steps, expected outcomes, and actual outcomes. It follows the formatting in the `test-plan-gen` script. Choose a Rancher environment in the quiet row above the editor to fill the environment table, including known RKE2 HA, K3s hosted-tenant, or Linode Docker installation details. Missing values stay marked **Not recorded**. The table follows the environment template and includes available versions, deployment metadata, and a redacted Helm command. This reads saved deployment data; it does not probe or change a cluster.
 
 The default copy is an unexecuted plan. To include outcomes, expand the environment row and choose a session under **Include results from**. That copy uses the session’s preserved environment and includes outcomes only for unchanged case definitions; cases added or edited since the session remain not tested. Markdown is copied locally for you to paste into GitHub.

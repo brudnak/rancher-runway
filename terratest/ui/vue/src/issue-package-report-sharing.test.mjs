@@ -10,7 +10,7 @@ Object.assign(globalThis, {window, document: window.document, Document: window.D
 const {compileScript, parse} = await import('@vue/compiler-sfc');
 const hook = registerHooks({load(url, context, next) {
   let source;
-  if (url.endsWith('/IssuePackageSharing.vue') || url.endsWith('/LocalLabConfirm.vue')) {
+  if (url.endsWith('/IssuePackageExecution.vue') || url.endsWith('/IssuePackageSharing.vue') || url.endsWith('/LocalLabConfirm.vue')) {
     const {descriptor} = parse(readFileSync(new URL(url), 'utf8'));
     source = compileScript(descriptor, {id: 'sharing', inlineTemplate: true}).content;
   } else if (url.endsWith('.vue')) {
@@ -25,8 +25,9 @@ const hook = registerHooks({load(url, context, next) {
   return {format: 'module', source, shortCircuit: true};
 }});
 const {default: Sharing} = await import('./IssuePackageSharing.vue');
+const {default: Execution} = await import('./IssuePackageExecution.vue');
 hook.deregister();
-const {createApp} = await import('vue');
+const {createApp, h, nextTick, ref} = await import('vue');
 
 test('excluding private notes on the bundle tab preserves edits and blocks copying until regeneration succeeds', async t => {
   const copied = [];
@@ -178,4 +179,47 @@ test('archive browsing identifies packages and cancels stale reads across reposi
   assert.ok(reviewButton('Verified legacy title'));
   assert.match(host.querySelector('.ps-remote-list').textContent, /rancher\/rancher#81/);
   assert.equal(calls.some(call => call.body.action === 'import'), false);
+});
+
+test('copying a reproduction case follows the selected saved case and offers a manual fallback', async t => {
+  const session = {
+    id: 'session', status: 'completed', purpose: 'reproduction',
+    cases: ['first', 'second', 'unused'].map(id => ({id, title: id, steps: []})),
+    results: [{caseId: 'first', outcome: 'failed'}, {caseId: 'second', outcome: 'passed'}, {caseId: 'unused', outcome: 'not-run'}],
+  };
+  const caseId = ref('first');
+  const requests = [], copied = [];
+  const loadCaseReport = id => new Promise(resolve => requests.push({id, resolve}));
+  const host = document.createElement('div');
+  const app = createApp({render: () => h(Execution, {session, caseId: caseId.value, loadCaseReport})});
+  app.mount(host);
+  t.after(() => app.unmount());
+  const button = () => host.querySelector('.px-case-copy button');
+  const finish = () => new Promise(resolve => setImmediate(resolve));
+  window.runtime = {ClipboardSetText: markdown => { copied.push(markdown); return true; }};
+  button().click();
+  assert.equal(requests[0].id, 'first');
+  caseId.value = 'second';
+  await nextTick();
+  requests[0].resolve({markdown: 'stale response'});
+  await finish();
+  assert.deepEqual(copied, []);
+  button().click();
+  assert.equal(requests[1].id, 'second');
+  requests[1].resolve({markdown: 'Selected case'});
+  await finish();
+  assert.deepEqual(copied, ['Selected case']);
+  assert.match(host.querySelector('[role=status]').textContent, /copied/);
+
+  window.runtime.ClipboardSetText = () => false;
+  button().click();
+  requests[2].resolve({markdown: 'Manual copy for second'});
+  await finish();
+  assert.equal(host.querySelector('.px-case-copy textarea').value, 'Manual copy for second');
+  caseId.value = 'unused';
+  await nextTick();
+  assert.equal(button(), null);
+  caseId.value = 'first';
+  await nextTick();
+  assert.equal(host.querySelector('.px-case-copy textarea'), null);
 });

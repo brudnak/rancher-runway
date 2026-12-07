@@ -281,7 +281,7 @@
                   <option value="tag-desc">Tag Z–A</option>
                 </select>
               </label>
-              <span class="rounded-full bg-emerald-100 px-3 py-1 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">{{ visibleTagCount }} shown</span>
+              <span class="rounded-full bg-emerald-100 px-3 py-1 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">{{ visibleTagCount }} pass filters</span>
               <span class="rounded-full bg-zinc-200/70 px-3 py-1 text-zinc-600 dark:bg-white/[0.07] dark:text-zinc-300">{{ totalMatched }} matched</span>
             </div>
           </div>
@@ -302,70 +302,16 @@
             <p v-if="!buildSourceFilter || !sourceCandidates.length" class="mt-2 text-sm leading-6 text-zinc-500 dark:text-zinc-400">Try a broader tag search or change the active filters.</p>
           </div>
 
-          <article
+          <ImageLookupResultGroup
             v-for="group in displayGroups"
             :key="group.key || `${group.registry}/${group.repository}`"
-            class="min-w-0 overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-sm dark:border-white/10 dark:bg-zinc-900/60"
-          >
-            <div class="flex flex-col gap-3 border-b border-zinc-200/70 bg-zinc-50/75 px-4 py-4 dark:border-white/10 dark:bg-white/[0.025] sm:flex-row sm:items-start sm:justify-between">
-              <div class="min-w-0">
-                <div class="flex flex-wrap items-center gap-2">
-                  <h3 class="font-bold text-zinc-900 dark:text-zinc-100">{{ group.label || group.registry || "Registry" }}</h3>
-                  <span v-if="group.imageRole" class="rounded-full border border-zinc-200 bg-white px-2.5 py-0.5 text-[11px] font-bold text-zinc-600 dark:border-white/10 dark:bg-white/[0.04] dark:text-zinc-300">{{ roleLabel(group.imageRole) }}</span>
-                  <span class="rounded-full border px-2.5 py-0.5 text-[11px] font-bold" :class="groupStatusClass(group)">
-                    {{ group.error ? "Lookup error" : `${group.visibleTags.length} shown` }}
-                  </span>
-                  <span v-if="group.truncated" class="rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-[11px] font-bold text-amber-700 dark:border-amber-500/25 dark:bg-amber-500/10 dark:text-amber-300">Truncated</span>
-                  <span v-if="group.primeHeadCount" class="rounded-full border border-violet-200 bg-violet-50 px-2.5 py-0.5 text-[11px] font-bold text-violet-700 dark:border-violet-500/25 dark:bg-violet-500/10 dark:text-violet-300">{{ group.primeHeadCount }} Prime head{{ group.primeHeadCount === 1 ? "" : "s" }}</span>
-                  <span v-if="group.verifiedPrimeHeadCount" class="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700 dark:border-emerald-500/25 dark:bg-emerald-500/10 dark:text-emerald-300">{{ group.verifiedPrimeHeadCount }} verified</span>
-                  <span v-if="Number(group.invalidPrimeHeadCount || 0) + Number(group.missingCompanionCount || 0)" class="rounded-full border border-rose-200 bg-rose-50 px-2.5 py-0.5 text-[11px] font-bold text-rose-700 dark:border-rose-500/25 dark:bg-rose-500/10 dark:text-rose-300">{{ Number(group.invalidPrimeHeadCount || 0) + Number(group.missingCompanionCount || 0) }} need attention</span>
-                </div>
-                <div class="mt-1 break-all font-mono text-xs text-zinc-500 dark:text-zinc-400">{{ group.reference || `${group.registry}/${group.repository}` }}</div>
-                <div v-if="group.companionRepository" class="mt-1 break-all text-[11px] text-zinc-500 dark:text-zinc-500">Expected pair repository: <span class="font-mono">{{ group.companionRepository }}</span></div>
-              </div>
-              <div class="shrink-0 text-xs font-semibold text-zinc-500 dark:text-zinc-400">
-                {{ Number(group.matched || 0) }} matched · {{ Number(group.scanned || 0) }} scanned
-              </div>
-            </div>
-
-            <div v-if="group.error" class="border-b border-rose-200 bg-rose-50 px-4 py-3 text-sm leading-6 text-rose-800 dark:border-rose-500/20 dark:bg-rose-500/10 dark:text-rose-200">
-              {{ group.error }}
-            </div>
-            <div v-if="group.truncated" class="border-b border-amber-200 bg-amber-50/70 px-4 py-2.5 text-xs font-semibold leading-5 text-amber-800 dark:border-amber-500/20 dark:bg-amber-500/10 dark:text-amber-200">
-              <template v-if="searchResponse?.scanMode === 'bounded'">
-                Fast mode returned the first matching registry tags up to the 200-row limit, not a global newest or version order. Recent-date and verified-pair checks may scan farther for correctness. Choose an explicit sort for complete global ordering, or add a patch or SHA to narrow the search.
-              </template>
-              <template v-else-if="searchResponse?.scanMode === 'complete'">
-                The selected global sort was applied to all scanned matches, but the registry scan or 200-row result limit truncated this view. Add a release line, patch, or SHA to narrow the result set.
-              </template>
-              <template v-else>
-                Results were truncated by the registry scan or 200-row limit. Add a release line, patch, or SHA to narrow the result set.
-              </template>
-            </div>
-
-            <div v-if="group.visibleTags.length" class="il-image-list" role="list">
-              <article v-for="tag in group.visibleTags" :key="tag.reference || tag.name" class="il-image-row" :class="{ 'il-image-selected': selectedReference === tagReference(group,tag) }" role="listitem">
-                <div class="il-image-main">
-                  <div class="iw-inline"><span class="il-role-mark"><Icon :name="tag.imageRole === 'agent' ? 'pulse' : 'boxes'"/></span><span class="iw-eyebrow">{{ roleLabel(tag.imageRole) }}</span><span v-if="tag.headKind" class="iw-caption">{{ headKindLabel(tag.headKind) }}</span></div>
-                  <button type="button" class="il-image-title" :title="`Inspect ${tagReference(group,tag)}`" @click="inspectTag(group,tag)">{{ tag.name || tagReference(group,tag) }}<Icon name="arrow"/></button>
-                  <div class="il-tag-marks">
-                    <span class="iw-status" :class="channelClass(tag)">{{ tag.channel || 'unknown' }}</span>
-                    <span v-if="buildSources.has(tag.sourceKey) && buildSources.get(tag.sourceKey) !== 'Failed'" class="iw-status" title="Declared build source">{{ buildSources.get(tag.sourceKey) }}</span>
-                    <span v-if="tag.isPrimeHead" class="iw-status il-prime-mark">Prime head format</span>
-                    <span v-if="tag.isPrimeHead" class="iw-status" :class="pairStatusClass(tag)">{{ pairStatusLabel(tag) }}</span>
-                    <span v-if="tag.isPrimeHead && tag.resolvedRank" class="iw-caption">Pair rank #{{ tag.resolvedRank }}</span>
-                  </div>
-                  <p v-if="tag.pairError" class="il-row-warning">{{ tag.pairError }}</p>
-                </div>
-                <dl class="il-row-facts"><div><dt>Architecture</dt><dd>{{ architectureLabel(tag.architecture) }}</dd></div><div><dt>{{ tag.pairCompletedAt ? 'Pair completed' : tag.uploadedAt ? 'Uploaded' : tag.createdAt ? 'Created' : 'Timestamp' }}</dt><dd>{{ formatDate(tag.pairCompletedAt || tag.uploadedAt || tag.createdAt) || 'Not reported' }}</dd></div><div v-if="tag.commit"><dt>Commit</dt><dd><code :title="tag.commit">{{ shortCommit(tag.commit) }}</code></dd></div><div v-if="tag.size"><dt>Image size</dt><dd>{{ formatBytes(tag.size) }}</dd></div></dl>
-                <div class="il-row-actions"><button type="button" class="iw-icon-button" :aria-label="`Copy reference for ${tag.name}`" title="Copy image reference" @click="copyText(tagReference(group,tag),'Image reference copied')"><Icon name="copy"/></button><button type="button" class="iw-button" @click="inspectTag(group,tag)">Inspect <Icon name="arrow"/></button></div>
-                <details v-if="tag.digest || tag.isPrimeHead || tag.baseTag" class="il-row-metadata"><summary>Build identity &amp; provenance <Icon name="chevron"/></summary><dl><div v-if="tag.digest"><dt>Observed digest</dt><dd><code>{{ tag.digest }}</code></dd></div><div v-if="tag.baseTag"><dt>Base tag</dt><dd>{{ tag.baseTag }}</dd></div><div v-if="tag.version"><dt>Patch</dt><dd>{{ normalizeVersionLabel(tag.version) }}</dd></div><div v-if="tag.selector"><dt>Moving selector</dt><dd>{{ tag.selector }}</dd></div><div v-if="tag.ossRevision"><dt>OSS revision</dt><dd><code>{{ tag.ossRevision }}</code></dd></div><div v-if="tag.sourceRepository"><dt>Source</dt><dd>{{ tag.sourceRepository }}</dd></div><div v-if="tag.companionReference"><dt>{{ tag.companionVerified ? 'Verified companion' : 'Expected companion' }}</dt><dd><code>{{ tag.companionReference }}</code></dd></div></dl><p v-if="tag.primeSourceValid === true">Canonical Prime source</p><p v-if="tag.artifact">Registry artifact</p></details>
-              </article>
-            </div>
-            <div v-else-if="!group.error" class="px-5 py-8 text-center text-sm leading-6 text-zinc-500 dark:text-zinc-400">
-              {{ group.tags.length ? "No loaded tags pass the current filters." : "No matching tags were found in this repository." }}
-            </div>
-          </article>
+            :group="group"
+            :scan-mode="searchResponse?.scanMode"
+            :selected-reference="selectedReference"
+            :build-sources="buildSources"
+            @inspect="inspectTag"
+            @copy="copyText($event, 'Image reference copied')"
+          />
         </template>
       </section>
 
@@ -408,21 +354,14 @@ import { apiFetch, activeTab } from "./store.js";
 import Icon from './HelmLabIcon.vue';
 import ImageInspectionDetails from './ImageInspectionDetails.vue';
 import ImageWorkspaceHeader from './ImageWorkspaceHeader.vue';
-import { readImageJSON, digestReference, rancherBuildSource } from './image-workspace.mjs';
+import { readImageJSON } from './image-workspace.mjs';
 
-import {
-  normalizedImageRole,
-  primeMovingTagPattern,
-  primeImmutableTagPattern,
-  deriveTagMetadata,
-  roleLabel,
-  headKindLabel,
-  pairStatusLabel,
-  normalizeVersionLabel,
-  shortCommit,
-  formatDate,
-  formatBytes,
-} from "./image-tag-metadata.mjs";
+import ImageLookupResultGroup from "./ImageLookupResultGroup.vue";
+import { primeMovingTagPattern, primeImmutableTagPattern } from "./image-tag-metadata.mjs";
+import { parseFullReferenceInput, inspectPlatformFromReference } from "./image-lookup-reference.mjs";
+import { useImageBuildSources, sourceBatchSize } from "./use-image-build-sources.mjs";
+import { searchRegistryTags } from "./image-lookup-search.mjs";
+import { prepareResultGroup } from "./image-lookup-results.mjs";
 
 const registryOptions = [
   { value: "all", label: "All known registries" },
@@ -461,11 +400,6 @@ const searched = ref(false);
 const searchLoading = ref(false);
 const searchError = ref("");
 const searchResponse = ref(null);
-const buildSourceFilter = ref("");
-const buildSources = ref(new Map());
-const checkingSources = ref(false);
-const sourceBatchSize = 12;
-let sourceController;
 const primeHeadFilter = ref("all");
 const headKindFilter = ref("all");
 const architectureFilter = ref("all");
@@ -600,27 +534,6 @@ const activeAdvancedFilterCount = computed(() => [
   recentOnly.value,
 ].filter(Boolean).length);
 
-const stripReferenceScheme = value => String(value || "")
-  .trim()
-  .replace(/^(?:docker|oci):\/\//i, "")
-  .replace(/^https:\/\//i, "");
-
-const parseFullReferenceInput = value => {
-  const reference = stripReferenceScheme(value);
-  if (!reference || /\s/.test(reference)) return null;
-  const lastSlash = reference.lastIndexOf("/");
-  if (lastSlash <= 0) return null;
-  const digestSeparator = reference.lastIndexOf("@");
-  const tagSeparator = reference.lastIndexOf(":");
-  const separator = digestSeparator > lastSlash ? digestSeparator : tagSeparator > lastSlash ? tagSeparator : -1;
-  if (separator <= lastSlash || separator === reference.length - 1) return null;
-  return {
-    reference,
-    selector: reference.slice(separator + 1),
-    digest: reference[separator] === "@",
-  };
-};
-
 const queryReferenceDetails = computed(() => parseFullReferenceInput(query.value));
 const querySelector = computed(() => String(queryReferenceDetails.value?.selector || query.value || "").trim());
 const primePatchSuggestion = computed(() => {
@@ -740,175 +653,24 @@ const quickFilterLabel = computed(() => (
   quickFilters.find(filter => filter.id === quickFilter.value)?.label || "All"
 ));
 
-const tagMatchesQuickFilter = tag => {
-  if (quickFilter.value === "all") return true;
-  if (quickFilter.value === "prime-head") return tag.isPrimeHead === true;
-  const channel = String(tag?.channel || "").trim().toLowerCase();
-  const name = String(tag?.name || "").trim().toLowerCase();
-  const combined = `${channel} ${name}`;
-  switch (quickFilter.value) {
-  case "head":
-    return channel === "head" || name === "head" || /(?:^|[-.])head(?:$|[-.])/.test(name);
-  case "devel":
-    return ["devel", "development", "dev", "alpha", "beta"].some(value => channel.includes(value)) || /(?:^|[-.])(devel|dev|alpha|beta)[-.]?\d*/.test(name);
-  case "alpha":
-    return channel.includes("alpha") || /(?:^|[-.])alpha[-.]?\d*/.test(name);
-  case "rcs":
-    return channel.includes("rcs") || /(?:^|[-.])rcs[-.]?\d*/.test(name);
-  case "rc":
-    return !combined.includes("rcs") && (channel === "rc" || channel.includes("release-candidate") || /(?:^|[-.])rc[-.]?\d*/.test(name));
-  case "stable":
-    return ["stable", "release", "ga"].includes(channel) || /^v?\d+\.\d+\.\d+(?:\+[0-9a-z.-]+)?$/i.test(name);
-  default:
-    return true;
-  }
-};
+const resultFilters = computed(() => ({
+  quickFilter: quickFilter.value,
+  primeHeadFilter: primeHeadFilter.value,
+  headKindFilter: headKindFilter.value,
+  architectureFilter: architectureFilter.value,
+  versionLineFilter: versionLineFilter.value,
+  commitFilter: commitFilter.value,
+  pairStatusFilter: pairStatusFilter.value,
+  sort: resultSort.value,
+}));
+const candidateGroups = computed(() => groups.value
+  .map(group => prepareResultGroup(group, resultFilters.value))
+  .filter(group => group.visibleTags.length || group.error || activeAdvancedFilterCount.value === 0));
 
-const tagArchitectures = tag => {
-  const raw = Array.isArray(tag?.architecture) ? tag.architecture : [tag?.architecture];
-  return raw
-    .flatMap(value => String(value || "").split(/[\s,]+/))
-    .map(value => value.trim().toLowerCase())
-    .filter(Boolean);
-};
-
-const tagMatchesAdvancedFilters = tag => {
-  if (primeHeadFilter.value === "only" && !tag.isPrimeHead) return false;
-  if (primeHeadFilter.value === "exclude" && tag.isPrimeHead) return false;
-  if (headKindFilter.value !== "all" && tag.headKind !== headKindFilter.value) return false;
-  if (architectureFilter.value !== "all" && !tagArchitectures(tag).includes(architectureFilter.value)) return false;
-
-  const requestedVersion = versionLineFilter.value.trim().toLowerCase().replace(/^v/, "");
-  if (requestedVersion) {
-    const searchable = [tag.version, tag.versionLine, tag.selector, tag.name, tag.baseTag]
-      .map(value => String(value || "").toLowerCase().replace(/^v/, ""));
-    if (!searchable.some(value => value === requestedVersion || value.startsWith(`${requestedVersion}-`) || value.startsWith(`${requestedVersion}.`))) return false;
-  }
-
-  const requestedCommit = commitFilter.value.trim().toLowerCase();
-  if (requestedCommit) {
-    const searchable = [tag.commit, tag.ossRevision, tag.name, tag.canonicalReference]
-      .map(value => String(value || "").toLowerCase());
-    if (!searchable.some(value => value.includes(requestedCommit))) return false;
-  }
-
-  if (pairStatusFilter.value === "verified" && !(tag.pairStatus === "verified" && tag.pairComplete)) return false;
-  if (pairStatusFilter.value === "attention" && (!tag.isPrimeHead || (tag.pairStatus === "verified" && tag.pairComplete))) return false;
-  return true;
-};
-
-const tagSortValue = tag => String(tag?.name || tag?.reference || "");
-const compareTagText = (left, right) => tagSortValue(left).localeCompare(tagSortValue(right), undefined, {
-  numeric: true,
-  sensitivity: "base",
-});
-const versionTuple = tag => String(tag?.version || tag?.versionLine || "")
-  .replace(/^v/i, "")
-  .split(".")
-  .map(value => Number(value));
-const compareVersion = (left, right, direction) => {
-  const leftVersion = versionTuple(left);
-  const rightVersion = versionTuple(right);
-  const leftValid = leftVersion.length >= 2 && leftVersion.every(Number.isFinite);
-  const rightValid = rightVersion.length >= 2 && rightVersion.every(Number.isFinite);
-  if (leftValid !== rightValid) return leftValid ? -1 : 1;
-  if (!leftValid) return compareTagText(left, right) * direction;
-  for (let index = 0; index < Math.max(leftVersion.length, rightVersion.length); index += 1) {
-    const compared = (leftVersion[index] || 0) - (rightVersion[index] || 0);
-    if (compared) return compared * direction;
-  }
-  return compareTagText(left, right) * direction;
-};
-const sortableTime = value => {
-  const timestamp = new Date(value || "").getTime();
-  return Number.isFinite(timestamp) ? timestamp : null;
-};
-const compareOptionalTime = (left, right, direction) => {
-  const leftTime = sortableTime(left);
-  const rightTime = sortableTime(right);
-  if ((leftTime == null) !== (rightTime == null)) return leftTime == null ? 1 : -1;
-  if (leftTime == null) return 0;
-  return (leftTime - rightTime) * direction;
-};
-
-const sortVisibleTags = (tags, group) => {
-  const visible = tags
-    .map(tag => deriveTagMetadata(tag, group))
-    .filter(tag => tagMatchesQuickFilter(tag) && tagMatchesAdvancedFilters(tag));
-  if (resultSort.value === "fast") return visible;
-  return visible
-    .map((tag, index) => ({ tag, index }))
-    .sort((left, right) => {
-      let compared = 0;
-      switch (resultSort.value) {
-      case "pair-rank": {
-        const leftRank = left.tag.resolvedRank || Number.POSITIVE_INFINITY;
-        const rightRank = right.tag.resolvedRank || Number.POSITIVE_INFINITY;
-        compared = leftRank - rightRank;
-        if (!compared) compared = compareOptionalTime(left.tag.pairCompletedAt, right.tag.pairCompletedAt, -1);
-        break;
-      }
-      case "uploaded-desc":
-        compared = compareOptionalTime(left.tag.uploadedAt, right.tag.uploadedAt, -1);
-        break;
-      case "uploaded-asc":
-        compared = compareOptionalTime(left.tag.uploadedAt, right.tag.uploadedAt, 1);
-        break;
-      case "version-desc":
-        compared = compareVersion(left.tag, right.tag, -1);
-        break;
-      case "version-asc":
-        compared = compareVersion(left.tag, right.tag, 1);
-        break;
-      case "tag-desc":
-        compared = compareTagText(left.tag, right.tag) * -1;
-        break;
-      default:
-        compared = compareTagText(left.tag, right.tag);
-      }
-      return compared === 0 ? left.index - right.index : compared;
-    })
-    .map(item => item.tag);
-};
-
-const candidateGroups = computed(() => groups.value.map(group => {
-  const tags = Array.isArray(group?.tags) ? group.tags : [];
-  const decoratedTags = tags.map(tag => deriveTagMetadata(tag, group));
-  const primeHeadCount = Number(group?.primeHeadCount);
-  const movingPrimeHeadCount = Number(group?.movingPrimeHeadCount);
-  const immutablePrimeHeadCount = Number(group?.immutablePrimeHeadCount);
-  return {
-    ...group,
-    tags,
-    imageRole: normalizedImageRole(group?.imageRole, group?.repository),
-    companionRepository: String(group?.companionRepository || ""),
-    primeHeadCount: Number.isFinite(primeHeadCount) ? primeHeadCount : decoratedTags.filter(tag => tag.isPrimeHead).length,
-    movingPrimeHeadCount: Number.isFinite(movingPrimeHeadCount) ? movingPrimeHeadCount : decoratedTags.filter(tag => tag.isPrimeHead && tag.headKind === "moving").length,
-    immutablePrimeHeadCount: Number.isFinite(immutablePrimeHeadCount) ? immutablePrimeHeadCount : decoratedTags.filter(tag => tag.isPrimeHead && tag.headKind === "immutable").length,
-    visibleTags: sortVisibleTags(tags, group).map(tag => {
-      const reference = tagReference(group, tag);
-      const sourceReference = digestReference(reference, tag.digest) || reference;
-      const platform = inspectPlatformFromReference(reference) || "linux/amd64";
-      return { ...tag, sourceReference, platform, sourceKey: platform + " " + sourceReference };
-    }),
-  };
-}).filter(group => group.visibleTags.length || group.error || activeAdvancedFilterCount.value === 0));
-
-const sourceCandidates = computed(() => {
-  const unique = new Map();
-  for (const group of candidateGroups.value) {
-    for (const tag of group.visibleTags) unique.set(tag.sourceKey, tag);
-  }
-  return [...unique.values()];
-});
-const uncheckedSources = computed(() => sourceCandidates.value.filter(tag => !buildSources.value.has(tag.sourceKey)));
-const failedSources = computed(() => sourceCandidates.value.filter(tag => buildSources.value.get(tag.sourceKey) === "Failed"));
-const displayGroups = computed(() => buildSourceFilter.value
-  ? candidateGroups.value.map(group => ({
-    ...group,
-    visibleTags: group.visibleTags.filter(tag => buildSources.value.get(tag.sourceKey) === buildSourceFilter.value),
-  })).filter(group => group.visibleTags.length || group.error)
-  : candidateGroups.value);
+const {
+  buildSourceFilter, buildSources, checkingSources, sourceCandidates,
+  uncheckedSources, failedSources, checkSources, displayGroups, recordInspection,
+} = useImageBuildSources(candidateGroups, searchResponse);
 
 const visibleTagCount = computed(() => displayGroups.value.reduce((total, group) => total + group.visibleTags.length, 0));
 const totalMatched = computed(() => groups.value.reduce((total, group) => total + Number(group?.matched || 0), 0));
@@ -1095,63 +857,9 @@ const searchImages = async () => {
       sortBy: sortRequest.sortBy,
       sortOrder: sortRequest.sortOrder,
     };
-    let legacyRequestFallback = false;
-    const legacyBody = body => ({
-      registry: body.registry,
-      repository: body.repository,
-      query: body.query,
-      limit: body.limit,
-      includeArtifacts: body.includeArtifacts,
-    });
-    const fetchSearchPayload = async body => {
-      const send = async payload => {
-        const result = await readImageJSON(signal => apiFetch("/api/images/search", {
-          method: "POST",
-          signal,
-          body: JSON.stringify(payload),
-        }), controller, "Image search", 40000);
-        if (!result || !Array.isArray(result.groups)) throw new Error("The registry search returned an invalid response. Try again.");
-        return result;
-      };
-      if (legacyRequestFallback) return send(legacyBody(body));
-      try {
-        return await send(body);
-      } catch (error) {
-        if (!/unknown field/i.test(String(error?.message || ""))) throw error;
-        legacyRequestFallback = true;
-        return send(legacyBody(body));
-      }
-    };
-    let payload = await fetchSearchPayload(requestBody);
-    const returnedTags = Array.isArray(payload?.groups)
-      ? payload.groups.reduce((total, group) => total + (Array.isArray(group?.tags) ? group.tags.length : 0), 0)
-      : 0;
-    const returnedGroupError = Array.isArray(payload?.groups) && payload.groups.some(group => group?.error);
-    let aliasFallbackExpanded = false;
-    if (legacyRequestFallback && isPrimeMovingSelectorInput.value && returnedTags === 0 && !returnedGroupError) {
-      const selectorMatch = querySelector.value.match(primeMovingTagPattern);
-      if (selectorMatch) {
-        const prefix = `${querySelector.value.toLowerCase().startsWith("v") ? "v" : ""}${selectorMatch[1]}.${selectorMatch[2]}.${selectorMatch[3]}-`;
-        let fallbackQuery = prefix;
-        if (queryReferenceDetails.value) {
-          const exactReference = queryReferenceDetails.value.reference;
-          const separator = exactReference.lastIndexOf("@");
-          const tagSeparator = exactReference.lastIndexOf(":");
-          const selectorOffset = separator > exactReference.lastIndexOf("/") ? separator : tagSeparator;
-          fallbackQuery = `${exactReference.slice(0, selectorOffset)}:${prefix}`;
-        }
-        payload = await fetchSearchPayload({ ...requestBody, query: fallbackQuery });
-        aliasFallbackExpanded = true;
-      }
-    }
+    const payload = await searchRegistryTags(requestBody, controller);
     if (disposed || searchController !== controller || controller.signal.aborted) return;
-    searchResponse.value = {
-      ...payload,
-      requestedQuery: normalizedQuery,
-      aliasFallbackExpanded,
-      legacyRequestFallback,
-      groups: Array.isArray(payload?.groups) ? payload.groups : [],
-    };
+    searchResponse.value = { ...payload, requestedQuery: normalizedQuery };
     searched.value = true;
   } catch (error) {
     if (!disposed && searchController === controller && error?.name !== "AbortError") {
@@ -1180,72 +888,8 @@ const clearSearch = () => {
   closeDetails();
 };
 
-const tagReference = (group, tag) => {
-  if (tag?.reference) return String(tag.reference);
-  const repository = String(group?.repository || "").replace(/^\/+|\/+$/g, "");
-  const registryHost = String(group?.registry || "").replace(/^https?:\/\//i, "").replace(/\/+$/g, "");
-  const groupReference = String(group?.reference || "").trim();
-  const base = groupReference || (registryHost && repository
-    ? (repository === registryHost || repository.startsWith(`${registryHost}/`) ? repository : `${registryHost}/${repository}`)
-    : repository || registryHost);
-  return tag?.name && base ? `${base}:${tag.name}` : base;
-};
-
-const inspectPlatformFromReference = reference => {
-  const selector = parseFullReferenceInput(reference)?.selector || String(reference || "").trim();
-  if (!selector || /^sha256:[0-9a-f]{64}$/i.test(selector)) return "";
-  const explicitOS = selector.match(/(?:^|[-_.])(linux|windows)[-_.](amd64|arm64|s390x|ppc64le|386|arm)(?:[-_.](v\d+))?$/i);
-  if (explicitOS) {
-    return [explicitOS[1].toLowerCase(), explicitOS[2].toLowerCase(), explicitOS[3]?.toLowerCase()].filter(Boolean).join("/");
-  }
-  const bareArchitecture = selector.match(/(?:^|[-_.])(amd64|arm64|s390x|ppc64le|386|arm)(?:[-_.](v\d+))?$/i);
-  if (!bareArchitecture) return "";
-  return ["linux", bareArchitecture[1].toLowerCase(), bareArchitecture[2]?.toLowerCase()].filter(Boolean).join("/");
-};
-
-function stopSourceChecks() {
-  sourceController?.abort();
-  sourceController = null;
-  checkingSources.value = false;
-}
-
-async function checkSources(candidates, limit = sourceBatchSize) {
-  if (checkingSources.value || !candidates.length) return;
-  const controller = new AbortController();
-  sourceController = controller;
-  checkingSources.value = true;
-  const queue = candidates.slice(0, limit);
-  async function worker() {
-    while (queue.length && !controller.signal.aborted) {
-      const tag = queue.shift();
-      try {
-        const response = await apiFetch("/api/images/inspect?view=source", {
-          method: "POST",
-          signal: controller.signal,
-          body: JSON.stringify({ reference: tag.sourceReference, platform: tag.platform }),
-        });
-        const payload = await response.json();
-        if (controller.signal.aborted) return;
-        if (typeof payload.source !== "string" && !payload.primeHead) throw new Error("Missing image source response");
-        buildSources.value.set(tag.sourceKey, rancherBuildSource(payload.source ?? payload.primeHead?.source));
-      } catch {
-        if (controller.signal.aborted) return;
-        if (!buildSources.value.get(tag.sourceKey)) buildSources.value.set(tag.sourceKey, "Failed");
-      }
-    }
-  }
-  try {
-    await Promise.all([worker(), worker(), worker()]);
-  } finally {
-    if (sourceController === controller) {
-      sourceController = null;
-      checkingSources.value = false;
-    }
-  }
-}
-
-const inspectTag = (group, tag) => {
-  const reference = tagReference(group, tag);
+const inspectTag = tag => {
+  const reference = tag.reference;
   if (!reference) return;
   const inferredPlatform = buildSourceFilter.value ? tag.platform : inspectPlatformFromReference(tag?.name) || inspectPlatformFromReference(reference);
   if (inferredPlatform) inspectPlatform.value = inferredPlatform;
@@ -1283,13 +927,7 @@ const inspectReference = async reference => {
     if (disposed || inspectController !== controller || controller.signal.aborted) return;
     if (!payload || typeof payload !== "object" || Array.isArray(payload) || !payload.digest) throw new Error("The image inspection returned an invalid response. Try again.");
     inspection.value = { ...payload, reference: payload.reference || reference };
-    const source = rancherBuildSource(payload.primeHead?.source);
-    const pinned = digestReference(reference, payload.digest);
-    for (const tag of sourceCandidates.value) {
-      if (tag.platform === platform && (tag.sourceReference === reference || tag.sourceReference === pinned)) {
-        buildSources.value.set(tag.sourceKey, source);
-      }
-    }
+    recordInspection(reference, platform, payload);
     recentInspections.value = [{reference, platform}, ...recentInspections.value.filter(item => item.reference !== reference || item.platform !== platform)].slice(0,5);
   } catch (error) {
     if (!disposed && inspectController === controller && error?.name !== "AbortError") {
@@ -1330,48 +968,6 @@ const copyText = async (value, successMessage) => {
   }, 2600);
 };
 
-const groupStatusClass = group => group?.error
-  ? "border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-500/25 dark:bg-rose-500/10 dark:text-rose-300"
-  : group?.visibleTags?.length
-    ? "border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-500/25 dark:bg-emerald-500/10 dark:text-emerald-300"
-    : "border-zinc-200 bg-white text-zinc-500 dark:border-white/10 dark:bg-white/[0.04] dark:text-zinc-400";
-
-const pairStatusClass = tag => {
-  if (tag?.headKind === "moving") {
-    return "border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-500/25 dark:bg-amber-500/10 dark:text-amber-300";
-  }
-  if (tag?.pairStatus === "verified" && tag?.pairComplete) {
-    return "border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-500/25 dark:bg-emerald-500/10 dark:text-emerald-300";
-  }
-  if (["missing", "invalid", "error"].includes(String(tag?.pairStatus || "").toLowerCase()) || tag?.pairError) {
-    return "border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-500/25 dark:bg-rose-500/10 dark:text-rose-300";
-  }
-  return "border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-500/25 dark:bg-amber-500/10 dark:text-amber-300";
-};
-
-const channelClass = tag => {
-  const value = `${String(tag?.channel || "")} ${String(tag?.name || "")}`.toLowerCase();
-  if (value.includes("head") || value.includes("devel") || value.includes("alpha") || value.includes("beta")) {
-    return "border-violet-200 bg-violet-50 text-violet-700 dark:border-violet-500/25 dark:bg-violet-500/10 dark:text-violet-300";
-  }
-  if (value.includes("rcs")) {
-    return "border-sky-200 bg-sky-50 text-sky-700 dark:border-sky-500/25 dark:bg-sky-500/10 dark:text-sky-300";
-  }
-  if (/(?:^|[-.\s])rc(?:$|[-.\s\d])/.test(value)) {
-    return "border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-500/25 dark:bg-amber-500/10 dark:text-amber-300";
-  }
-  if (value.includes("stable") || value.includes("release") || /^v?\d+\.\d+\.\d+$/.test(String(tag?.name || ""))) {
-    return "border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-500/25 dark:bg-emerald-500/10 dark:text-emerald-300";
-  }
-  return "border-zinc-200 bg-zinc-50 text-zinc-600 dark:border-white/10 dark:bg-white/[0.04] dark:text-zinc-300";
-};
-
-const architectureLabel = value => {
-  const displayValue = item => String(item || "").toLowerCase() === "multi" ? "Unsuffixed / base tag" : String(item || "");
-  if (Array.isArray(value)) return value.filter(Boolean).map(displayValue).join(", ") || "—";
-  return displayValue(value) || "—";
-};
-
 const advancedOpen = ref(false), detailFocus = ref(false), searchInput = ref(null), detailPanel = ref(null), recentInspections = ref([]), searchCancelled = ref(false), searchElapsed = ref(0);
 let disposed = false, inspectTrigger = null, searchTimer;
 watch(searchLoading, value => { clearInterval(searchTimer); searchElapsed.value=0; if(value) { const start=Date.now(); searchTimer=setInterval(()=>{searchElapsed.value=Math.floor((Date.now()-start)/1000);},1000); } });
@@ -1385,18 +981,7 @@ function receiveInspection(event) { const detail=event.detail; if(!detail || typ
 function lookupShortcut(event) { if(activeTab.value !== 'images' || event.key !== '/' || event.metaKey || event.ctrlKey || event.altKey || event.target.closest?.('input,textarea,select,[contenteditable="true"]')) return; event.preventDefault(); searchInput.value?.focus(); }
 onMounted(()=>{window.addEventListener('rancher-control-panel:inspect-image',receiveInspection);window.addEventListener('keydown',lookupShortcut);});
 
-watch(searchResponse, () => {
-  stopSourceChecks();
-  buildSources.value.clear();
-}, { flush: "sync" });
-
-watch([sourceCandidates, () => Boolean(buildSourceFilter.value), activeTab], () => {
-  stopSourceChecks();
-  if (buildSourceFilter.value && activeTab.value === "images") void checkSources(uncheckedSources.value);
-});
-
 onBeforeUnmount(() => {
-  stopSourceChecks();
   disposed=true; clearInterval(searchTimer);
   window.removeEventListener("rancher-control-panel:inspect-image",receiveInspection); window.removeEventListener("keydown",lookupShortcut);
   searchController?.abort();

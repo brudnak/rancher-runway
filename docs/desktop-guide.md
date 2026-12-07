@@ -396,6 +396,8 @@ last five successful inspections remain available for the current session;
 press `/` while this tab is active to focus search. Searches and inspections
 can be cancelled and have bounded request times.
 
+Each repository initially shows up to 20 matching tags. **Show more** reveals the next batch from the loaded results. Filters and sorting apply across the matching tags, including those you have yet to expand.
+
 - Search Docker Hub, `stgregistry.suse.com`, `registry.rancher.com`, and
   `registry.suse.com` together or one at a time.
 - Browse `rancher/rancher`, `rancher/rancher-agent`, and
