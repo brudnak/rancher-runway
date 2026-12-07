@@ -507,8 +507,10 @@ A registry comparison matrix separates server ancestry, agent ancestry, and
 pair availability. Filter confirmed results or those needing review, expand
 the underlying evidence, or **Copy evidence brief** for a complete Markdown
 snapshot (including registries hidden by the filter). **Inspect server** opens
-Image Lookup with the observed digest and platform, preserving the image
-identity even if its mutable tag moves. Changed inputs are clearly marked
+Image Lookup at the exact platform manifest used for the ancestry check, even
+if the tag has moved. A tag can exist on another architecture. In that case,
+the matrix reports the missing platform evidence and keeps the pair incomplete.
+Changed inputs are clearly marked
 until a fresh check completes.
 
 - Paste an exact `https://github.com/{owner}/{repository}/pull/{number}` URL

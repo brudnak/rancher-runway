@@ -24,6 +24,12 @@ Choose **Copy build evidence** on a registry build to share its tag, the time th
 
 Under **Image and PR evidence**, choose **Inspect server image** or **Inspect agent image** to open that observation in Image Lookup. Each action uses the selected role’s platform digest and platform, including when the head tag has since moved. The action appears when the report contains both values for an observed image.
 
+For a build to qualify for Setup, Runway must confirm that both image manifests
+match the requested platform. If a registry returns an image for a different
+architecture, or its platform cannot be confirmed, the report records the
+missing proof. Setup receives separate digest pins for the confirmed server and
+agent images.
+
 Community `head` / `vX.Y-head` and Prime `vX.Y.Z-head` selectors are filtered before the result limit, so immutable build tags cannot crowd out the moving heads. Each candidate must contain all required fixes in both its server and agent images. Evidence from different registries or tags is never combined into a single ready result.
 
 An explicit, single-original backport declaration in a discovered PR can identify an alternative integration commit for the same fix. Unrelated PRs remain separate requirements. Ambiguous backport prose or declarations naming multiple originals are not used to collapse fixes. A default-branch fix without an identified backport still needs ancestry evidence in a release head. Unknown branches and dependency-repository fixes are not silently excluded. For Steve, Runway reads `go.mod` at each observed Rancher image’s exact source commit, honors module replacements, resolves the pinned version to a Steve commit, and checks the PR merge’s ancestry. For webhook, it reads that Rancher commit’s `build.yaml` (including supported image environment defaults), resolves the chart branch to a commit, verifies the pinned chart and image defaults, inspects the webhook image, and checks its source ancestry. The report links the pin, chart, and comparisons, and records the webhook digest. Webhook proof applies to the server-selected component; the Rancher agent does not embed it. Cluster-level webhook overrides can differ from these defaults. Missing pins, older source layouts without `build.yaml`, unsupported forks, and unavailable provenance remain unknown. A merge upstream alone is never sufficient.

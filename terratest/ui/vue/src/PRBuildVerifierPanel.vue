@@ -119,13 +119,13 @@
         <Icon name="arrow" class="pr-path-arrow"/>
         <div><span class="iw-eyebrow">Verification commit</span><code :title="requiredRevision">{{ shortRevision(requiredRevision) || 'Not available' }}</code><span class="iw-caption">{{ formatBasis(pullRequestResult.inclusionBasis) || 'See PR details' }}</span><button v-if="requiredRevision" type="button" class="iw-text-button" @click="copyValue(requiredRevision, 'Verification commit copied.')">Copy SHA</button></div>
         <Icon name="arrow" class="pr-path-arrow"/>
-        <div><span class="iw-eyebrow">Target image</span><code>{{ resultTag }}</code><span class="iw-caption">{{ result.platform || 'linux/amd64' }} · observed {{ checkedAtLabel.replace(/^Checked /, '') }}</span><span class="iw-caption">Head tags can move. Re-check before testing.</span></div>
+        <div><span class="iw-eyebrow">Target image</span><code>{{ resultTag }}</code><span class="iw-caption">{{ result.platform || 'Platform not recorded' }} · observed {{ checkedAtLabel.replace(/^Checked /, '') }}</span><span class="iw-caption">Head tags can move. Re-check before testing.</span></div>
       </div>
       <details class="iw-disclosure pr-source-details"><summary>Pull request &amp; verification details <Icon name="chevron"/></summary><dl class="pr-source-grid"><div v-for="item in pullRequestDetails" :key="item.label"><dt>{{ item.label }}</dt><dd :class="{ 'font-mono': item.mono }">{{ item.value }}</dd></div></dl><a v-if="requiredCommitLink" :href="requiredCommitLink" target="_blank" rel="noopener noreferrer" class="iw-text-button">Open verification commit ↗</a></details>
       <div v-if="resultWarnings.length" class="iw-alert"><strong>Interpretation notes</strong><ul><li v-for="warning in resultWarnings" :key="warning">{{ warning }}</li></ul></div>
       <section class="pr-registry-workspace">
         <div class="iw-section-heading"><div><span class="iw-eyebrow">Across the registries</span><h3>Where the commit shows up</h3><p class="iw-caption">Server ancestry determines the verdict. Agent ancestry and pair availability are shown separately.</p></div><div class="iw-segments" aria-label="Registry result filters"><button v-for="option in registryFilters" :key="option.id" type="button" :aria-pressed="registryFilter === option.id" @click="registryFilter = option.id">{{ option.label }} <span>{{ option.count }}</span></button></div></div>
-        <div class="pr-matrix-scroll" v-if="filteredRegistries.length" tabindex="0" role="region" aria-label="Registry comparison, scroll horizontally on narrow screens"><table class="pr-matrix"><thead><tr><th scope="col">Registry</th><th scope="col">Server ancestry</th><th scope="col">Agent ancestry</th><th scope="col">Image pair</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead><tbody><tr v-for="(item,index) in filteredRegistries" :key="registryKey(item,index)"><th scope="row"><button type="button" @click="focusRegistry(item,index)">{{ registryName(item) }} <Icon name="chevron"/></button><small>{{ item.registry }}</small></th><td><span class="iw-status" :data-state="registryState(item)">{{ statusLabel(registryState(item)) }}</span><code :title="item.server?.match?.candidateRevision">{{ shortRevision(item.server?.match?.candidateRevision) }}</code></td><td><span class="iw-status" :data-state="imageState(item.agent)">{{ statusLabel(imageState(item.agent)) }}</span></td><td><span class="pr-pair" :data-complete="item.pairAvailable"><Icon :name="item.pairAvailable ? 'check' : 'signal'"/>{{ item.pairAvailable ? 'Both found' : 'Incomplete' }}</span></td><td><button v-if="pinnedReference(item.server)" type="button" class="iw-button" @click="inspectImage(item.server)">Inspect server <Icon name="arrow"/></button><button v-else type="button" class="iw-text-button" @click="focusRegistry(item,index)">View evidence</button></td></tr></tbody></table></div>
+        <div class="pr-matrix-scroll" v-if="filteredRegistries.length" tabindex="0" role="region" aria-label="Registry comparison, scroll horizontally on narrow screens"><table class="pr-matrix"><thead><tr><th scope="col">Registry</th><th scope="col">Server ancestry</th><th scope="col">Agent ancestry</th><th scope="col">Image pair</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead><tbody><tr v-for="(item,index) in filteredRegistries" :key="registryKey(item,index)"><th scope="row"><button type="button" @click="focusRegistry(item,index)">{{ registryName(item) }} <Icon name="chevron"/></button><small>{{ item.registry }}</small></th><td><span class="iw-status" :data-state="registryState(item)">{{ statusLabel(registryState(item)) }}</span><code :title="item.server?.match?.candidateRevision">{{ shortRevision(item.server?.match?.candidateRevision) }}</code></td><td><span class="iw-status" :data-state="imageState(item.agent)">{{ statusLabel(imageState(item.agent)) }}</span></td><td><span class="pr-pair" :data-complete="item.pairAvailable"><Icon :name="item.pairAvailable ? 'check' : 'signal'"/>{{ item.pairAvailable ? 'Both found' : 'Incomplete' }}</span></td><td><button v-if="platformTarget(item.server)" type="button" class="iw-button" @click="inspectImage(item.server)">Inspect server <Icon name="arrow"/></button><button v-else type="button" class="iw-text-button" @click="focusRegistry(item,index)">View evidence</button></td></tr></tbody></table></div>
         <div v-else class="iw-empty-small">{{ registries.length ? 'No registries match this view.' : 'No registry evidence was returned.' }}<button v-if="registries.length" type="button" class="iw-text-button" @click="registryFilter = 'all'">Show all registries</button></div>
         <p v-if="filteredRegistries.length" class="pr-matrix-hint iw-caption">Scroll sideways to compare all image evidence.</p>
         <div class="pr-registry-details">
@@ -140,7 +140,14 @@
 
               <template v-if="imageEntry.image && imageEntry.image.found !== false">
                 <p class="mt-3 break-all font-mono text-[11px] font-semibold leading-5 text-zinc-700 dark:text-zinc-300">{{ displayValue(imageEntry.image.reference, 1024) || "Image reference unavailable" }}</p>
-                <p class="mt-2 text-xs leading-5 text-zinc-600 dark:text-zinc-300">{{ matchReason(imageEntry.image) }}</p><div v-if="pinnedReference(imageEntry.image)" class="iw-inline mt-3"><button type="button" class="iw-text-button" @click="copyValue(pinnedReference(imageEntry.image), 'Digest-pinned reference copied.')"><Icon name="copy"/>Copy pinned reference</button><button type="button" class="iw-text-button" @click="inspectImage(imageEntry.image)">Inspect this image <Icon name="arrow"/></button></div>
+                <p class="mt-2 text-xs leading-5 text-zinc-600 dark:text-zinc-300">{{ matchReason(imageEntry.image) }}</p>
+                <div v-if="imageEntry.target || imageEntry.referencePin" class="iw-inline mt-3">
+                  <template v-if="imageEntry.target">
+                    <button type="button" class="iw-text-button" @click="copyValue(imageEntry.target.reference, 'Platform image reference copied.')"><Icon name="copy"/>Copy platform image</button>
+                    <button type="button" class="iw-text-button" @click="inspectImage(imageEntry.image)">Inspect this image <Icon name="arrow"/></button>
+                  </template>
+                  <button v-if="imageEntry.referencePin && imageEntry.referencePin !== imageEntry.target?.reference" type="button" class="iw-text-button" @click="copyValue(imageEntry.referencePin, 'Reference pinned to the observed registry digest copied.')">Copy registry reference</button>
+                </div>
 
                 <dl class="mt-3 grid gap-2 sm:grid-cols-2">
                   <div v-for="item in imageOverview(imageEntry.image)" :key="item.label" class="min-w-0 rounded-lg bg-white/75 px-3 py-2 dark:bg-black/10" :class="item.wide ? 'sm:col-span-2' : ''">
@@ -190,7 +197,7 @@ import { apiFetch, activeTab } from "./store.js";
 import { writeTextToClipboard } from './clipboard.js';
 import Icon from './HelmLabIcon.vue';
 import ImageWorkspaceHeader from './ImageWorkspaceHeader.vue';
-import { readImageJSON, digestReference, imageEvidenceState, evidenceStateLabel, buildPRImageBrief } from './image-workspace.mjs';
+import { readImageJSON, digestReference, prBuildImageTarget, prBuildEvidenceState, evidenceStateLabel, buildPRImageBrief } from './image-workspace.mjs';
 
 const knownRegistryLabels = ["SUSE staging", "Rancher Prime", "SUSE registry", "Docker Hub"];
 const phases = [
@@ -352,7 +359,8 @@ const pullRequestResult = computed(() => result.value?.pullRequest && typeof res
 const resultWarnings = computed(() => Array.isArray(result.value?.warnings) ? result.value.warnings.map(value => cleanString(value, 1200)).filter(Boolean) : []);
 const scanComplete = computed(() => summary.value.scanComplete === true);
 
-const imageState = imageEvidenceState;
+const platformTarget = image => prBuildImageTarget(image, result.value?.platform);
+const imageState = image => prBuildEvidenceState(image, result.value?.platform);
 
 const registryState = registryResult => imageState(registryResult?.server);
 
@@ -503,7 +511,7 @@ const checkedAtLabel = computed(() => {
 
 const targetDetails = computed(() => [
   { label: "Resolved tag", value: resultTag.value, mono: true },
-  { label: "Platform", value: firstValue(result.value?.platform) || "linux/amd64", mono: true },
+  { label: "Platform", value: firstValue(result.value?.platform) || "Not recorded", mono: true },
   { label: "Registries returned", value: String(registries.value.length), mono: false },
   { label: "Scan status", value: scanComplete.value ? "Complete" : "Partial", mono: false },
 ]);
@@ -523,10 +531,13 @@ const pairStatusClass = registryResult => {
   return "border-zinc-200 bg-zinc-100 text-zinc-600 dark:border-white/10 dark:bg-white/[0.05] dark:text-zinc-300";
 };
 
-const imageEntries = registryResult => [
-  { role: "server", label: "Rancher server", image: registryResult?.server || null },
-  { role: "agent", label: "Rancher agent", image: registryResult?.agent || null },
-];
+const imageEntries = registryResult => ['server', 'agent'].map(role => {
+  const image = registryResult?.[role];
+  return {
+    role, label: `Rancher ${role}`, image, target: platformTarget(image),
+    referencePin: image?.found ? digestReference(image.reference, image.digest) : '',
+  };
+});
 
 const imageCardClass = image => ({
   exact: "border-emerald-200 bg-emerald-50/50 dark:border-emerald-500/20 dark:bg-emerald-500/[0.06]",
@@ -551,7 +562,7 @@ const matchReason = image => {
 };
 
 const imageOverview = image => [
-  { label: "Manifest digest", value: firstValue(image?.digest), mono: true, wide: true },
+  { label: "Reference digest", value: firstValue(image?.digest), mono: true, wide: true },
   { label: "Platform digest", value: firstValue(image?.platformDigest), mono: true, wide: true },
   { label: "Platform", value: firstValue(image?.platform), mono: true },
   { label: "Build tag", value: firstValue(image?.buildVersion), mono: true },
@@ -586,14 +597,19 @@ const copyNotice = ref(''), registryFilter = ref('all'), expandedRegistry = ref(
 let disposed = false, noticeTimer, elapsedTimer;
 watch(loading, value => { clearInterval(elapsedTimer); elapsedSeconds.value = 0; if (value) { const started = Date.now(); elapsedTimer = setInterval(() => { elapsedSeconds.value = Math.floor((Date.now() - started) / 1000); }, 1000); } });
 const scopeChanged = computed(() => !!result.value && !!checkedScope.value && (canonicalPullRequestURL(pullRequest.value) !== checkedScope.value.pullRequest || normalizedInputTag.value !== checkedScope.value.tag));
-const pinnedReference = image => image?.found === false ? '' : digestReference(image?.reference, image?.digest);
 const shortRevision = value => value ? String(value).slice(0,12) : '';
 const registryFilters = computed(() => [{ id:'all', label:'All', count:registries.value.length }, { id:'included', label:'Confirmed', count:includedRegistryCount.value }, { id:'attention', label:'Needs review', count:registries.value.length-includedRegistryCount.value }]);
 const filteredRegistries = computed(() => registries.value.filter(item => registryFilter.value === 'all' || (registryFilter.value === 'included') === ['exact','descendant'].includes(registryState(item))));
 async function focusRegistry(item,index) { expandedRegistry.value = registryKey(item,index); await nextTick(); const element = document.getElementById(`pr-evidence-${expandedRegistry.value}`); element?.scrollIntoView({block:'nearest',behavior:'instant'}); element?.querySelector('summary')?.focus({preventScroll:true}); }
 async function copyValue(value,message) { try { await writeTextToClipboard(value); if (!disposed) copyNotice.value=message; } catch(error) { if (!disposed) copyNotice.value=error.message || 'Could not copy.'; } clearTimeout(noticeTimer); if (!disposed) noticeTimer=setTimeout(()=>{copyNotice.value='';},6000); }
 function copyEvidence() { if (result.value) copyValue(buildPRImageBrief(result.value),'Evidence brief copied with the observed digests and check time.'); }
-async function inspectImage(image) { const reference=pinnedReference(image); if (!reference) return; activeTab.value='images'; await nextTick(); window.dispatchEvent(new CustomEvent('rancher-control-panel:inspect-image',{detail:{reference,platform:image.platform || 'linux/amd64'}})); }
+async function inspectImage(image) {
+  const target = platformTarget(image);
+  if (!target) return;
+  activeTab.value = 'images';
+  await nextTick();
+  window.dispatchEvent(new CustomEvent('rancher-control-panel:inspect-image', {detail: target}));
+}
 
 onBeforeUnmount(() => {
   disposed = true; clearTimeout(noticeTimer); clearInterval(elapsedTimer);

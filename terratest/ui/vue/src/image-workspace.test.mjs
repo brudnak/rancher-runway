@@ -31,7 +31,7 @@ test('ancestry distinguishes errors, absence, exact matches, descendants and unp
 });
 
 test('evidence brief retains the entire observed matrix, commit, platform, failures and limits', () => {
-  const observed = {reference:'docker.io/rancher/rancher:v2.14-head',digest,found:true,match:{relation:'equal',candidateRevision:'c'.repeat(40)}};
+  const observed = {reference:'docker.io/rancher/rancher:v2.14-head',digest,platformDigest:digest,platform:'linux/amd64',found:true,match:{relation:'equal',candidateRevision:'c'.repeat(40)}};
   const result = {tag:'v2.14-head',checkedAt:'2026-09-29T14:00:00Z',platform:'linux/amd64',pullRequest:{url:'https://github.com/rancher/rancher/pull/42',title:'[Unsafe](javascript:alert)\n# header',inclusionCommitSha:'c'.repeat(40),inclusionBasis:'merged_commit'},summary:{scanComplete:false},registries:[{registry:'docker.io',server:observed,agent:{found:false}},{registry:'registry.suse.com',server:{found:false,error:'Access denied'},agent:{found:false,error:'Access denied'}}],warnings:['Partial registry evidence']};
   const brief=buildPRImageBrief(result);
   assert.ok(brief.includes(`docker.io/rancher/rancher@${digest}`));

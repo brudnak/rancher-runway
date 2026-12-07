@@ -33,6 +33,20 @@ export function digestReference(reference, digest) {
   return repository.includes('/') ? `${repository}@${digest}` : '';
 }
 
+export function prBuildImageTarget(image, requestedPlatform) {
+  const platform = image?.platform;
+  if (!image?.found || image.error || !platform) return null;
+  if (requestedPlatform && platform !== requestedPlatform && !platform.startsWith(requestedPlatform + '/')) return null;
+  const reference = digestReference(image.reference, image.platformDigest);
+  return reference ? {reference, platform} : null;
+}
+
+export function prBuildEvidenceState(image, requestedPlatform) {
+  const state = imageEvidenceState(image);
+  if (state === 'unavailable' || state === 'error') return state;
+  return prBuildImageTarget(image, requestedPlatform) ? state : 'unknown';
+}
+
 export const imageEvidenceState = image => {
   if (!image || image.found === false) return image?.error ? 'error' : 'unavailable';
   if (image.error) return 'error';
@@ -51,10 +65,15 @@ export const evidenceStateLabel = state => ({ exact: 'Exact revision', descendan
 const md = value => String(value ?? '').replace(/\s+/g, ' ').trim().replace(/[\\`*_{}\[\]<>()#!|]/g, '\\$&');
 export function buildPRImageBrief(result) {
   const pr = result.pullRequest || {};
-  const lines = ['# PR Image Check · Evidence summary', '', `Pull request: ${md(pr.url || pr.htmlUrl || '')}`, `Title: ${md(pr.title)}`, `Target tag: ${md(result.tag)}`, `Observed: ${md(result.checkedAt)}`, `Platform: ${md(result.platform || 'linux/amd64')}`, `Verification commit: ${md(pr.inclusionCommitSha || pr.requiredRevision || pr.commitSha || '')}`, `Verification basis: ${md(pr.inclusionBasis || '')}`, `Scan complete: ${result.summary?.scanComplete === true ? 'Yes' : 'Not confirmed'}`, '', '## Registry observations', '', '| Registry | Image | Ancestry result | Digest-pinned reference | Compared revision |', '| --- | --- | --- | --- | --- |'];
+  const lines = ['# PR Image Check · Evidence summary', '', `Pull request: ${md(pr.url || pr.htmlUrl || '')}`, `Title: ${md(pr.title)}`, `Target tag: ${md(result.tag)}`, `Observed: ${md(result.checkedAt)}`, `Platform: ${md(result.platform || 'Not recorded')}`, `Verification commit: ${md(pr.inclusionCommitSha || pr.requiredRevision || pr.commitSha || '')}`, `Verification basis: ${md(pr.inclusionBasis || '')}`, `Scan complete: ${result.summary?.scanComplete === true ? 'Yes' : 'Not confirmed'}`, '', '## Registry observations', '', '| Registry | Image | Ancestry result | Observed platform | Platform image | Registry reference | Compared revision |', '| --- | --- | --- | --- | --- | --- | --- |'];
   for (const registry of result.registries || []) for (const role of ['server', 'agent']) {
     const image = registry[role];
-    lines.push(`| ${[registry.registry || registry.label, role, evidenceStateLabel(imageEvidenceState(image)), digestReference(image?.reference, image?.digest) || 'Unavailable', image?.match?.candidateRevision || image?.ossRevision || image?.revision || 'Unknown'].map(md).join(' | ')} |`);
+    const target = prBuildImageTarget(image, result.platform);
+    const reference = image?.found && digestReference(image.reference, image.digest);
+    const row = [registry.registry || registry.label, role, evidenceStateLabel(prBuildEvidenceState(image, result.platform)),
+      target?.platform || 'Not confirmed', target?.reference || 'Not confirmed', reference || 'Unavailable',
+      image?.match?.candidateRevision || image?.ossRevision || image?.revision || 'Unknown'];
+    lines.push(`| ${row.map(md).join(' | ')} |`);
   }
   lines.push('', '## Interpretation', '', 'Server evidence determines the registry verdict. An available server/agent pair does not establish matching ancestry for both images. Labels are producer-declared; ancestry is not a binary attestation. Reverts and equivalent cherry-picks require separate verification. Mutable tags may have moved since this observation.');
   for (const warning of result.warnings || []) lines.push(`- ${md(warning)}`);
