@@ -48,12 +48,12 @@ function optionLabel(run) {
 <template>
   <section v-if="run.status !== 'running'" class="test-comparison" aria-label="Compare test results">
     <h4>Compare test results</h4>
-    <p v-if="!canCompareRun(run)" class="test-caption">Comparison needs a finished run with recorded tests, a target host and a linked cluster history.</p>
-    <p v-else-if="!options.length" class="test-caption">No other finished run with recorded tests for this cluster and target.</p>
+    <p v-if="!canCompareRun(run)" class="test-caption">Comparison needs a finished run with a recorded start time, test results, a target host and a linked cluster history.</p>
+    <p v-else-if="!options.length" class="test-caption">No earlier finished run with recorded tests for this cluster and target. To use this run as a baseline, open a later run.</p>
     <template v-else>
       <label>Baseline run
         <select v-model="baselineId">
-          <option value="">Choose a saved run…</option>
+          <option value="">Choose an earlier run…</option>
           <option v-for="candidate in options" :key="candidate.id" :value="candidate.id">{{ optionLabel(candidate) }}</option>
         </select>
       </label>
@@ -62,6 +62,7 @@ function optionLabel(run) {
           <div v-for="[label, record] in [['Baseline', baseline], ['Selected run', run]]" :key="label">
             <dt>{{ label }}</dt>
             <dd><strong>{{ record.name || record.id }}</strong> · {{ record.status }}</dd>
+            <dd>Started <time :datetime="record.startedAt" :title="record.startedAt">{{ new Date(record.startedAt).toLocaleString() }}</time></dd>
             <dd>rancher/tests SHA <code>{{ record.sha || 'Not recorded' }}</code></dd>
             <dd>{{ Array.isArray(record.selection) ? record.selection.length + (record.selection.length === 1 ? ' test selector' : ' test selectors') : 'Selection not recorded' }} · {{ record.results.length }} recorded results</dd>
           </div>

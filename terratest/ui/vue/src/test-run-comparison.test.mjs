@@ -58,6 +58,23 @@ test('only recorded terminal runs with the same linked cluster and normalized ta
   assert.deepEqual(baselineOptions({...current, status:'running'}, [old]), []);
 });
 
+test('baselines must predate the selected run on an unambiguous saved timeline', () => {
+  for (const startedAt of [current.startedAt, '2026-12-02T05:00:00-05:00', '2026-12-02T10:00:01Z',
+    '', undefined, 0, '0', '0001-01-01T00:00:00Z', '1970-01-01T00:00:00Z', 'invalid', '2026-10-32T10:00:00Z',
+    '2026-02-30T10:00:00Z', '2026-12-01', '2026-12-01T10:00:00']) {
+    assert.deepEqual(baselineOptions(current, [{...old, startedAt}]), [], String(startedAt));
+  }
+  assert.deepEqual(baselineOptions({...current, startedAt: ''}, [old]), []);
+  assert.deepEqual(baselineOptions(current, [{...old, finishedAt:'2026-12-02T10:01:00Z'}]), []);
+  assert.deepEqual(baselineOptions(current, [{...old, finishedAt:'2026-11-01T10:01:00Z'}]), []);
+  const previous = {...old, startedAt:'2026-12-02T04:59:59.999999999-05:00', finishedAt:current.startedAt};
+  assert.deepEqual(baselineOptions(current, [previous]), [previous]);
+  assert.deepEqual(baselineOptions(current, [{...old, finishedAt: '2026-12-02T10:00:00.000000001Z'}]), []);
+  const close = {...current, startedAt:'2026-12-02T10:00:00.000000002Z'};
+  const first = {...old, startedAt:'2026-12-02T10:00:00.000000001Z'};
+  assert.deepEqual(baselineOptions(close, [first]), [first]);
+});
+
 test('a missing result, an unfinished result, and a matching test name in another package stay distinct', () => {
   const groups = compareRunResults(old, current);
   assert.deepEqual(groups.regression.map(row => row.package), ['validation/network']);
@@ -87,6 +104,10 @@ test('Test Lab compares two saved runs, pages the recorded rows, and forgets a r
     {...old, id:'unrelated', name:'Other history', clusterId:'cluster-b'},
     {...old, id:'moved', name:'Different target', host:'different.test'},
     {...old, id:'legacy', name:'Unlinked legacy', clusterId:''},
+    {...current, id:'later', name:'Following week', startedAt:'2026-12-09T10:00:00Z'},
+    {...current, id:'simultaneous', name:'Tied start', startedAt:'2026-12-02T05:00:00-05:00'},
+    {...old, id:'undated', name:'Unknown start', startedAt:'0001-01-01T00:00:00Z'},
+    {...old, id:'invalid-date', name:'Invalid start', startedAt:'bad date'},
   ];
   const calls = [];
   globalThis.fetch = async (url, init = {}) => {
@@ -110,6 +131,8 @@ test('Test Lab compares two saved runs, pages the recorded rows, and forgets a r
   assert.deepEqual([...picker.querySelectorAll('option')].map(option => option.value), ['', 'old']);
   const before = calls.length;
   await select(picker, 'old');
+  assert.deepEqual([...comparison.querySelectorAll('time')].map(time => time.getAttribute('datetime')), [old.startedAt, current.startedAt]);
+  assert.ok([...comparison.querySelectorAll('time')].every(time => time.textContent.trim()));
   assert.match(comparison.textContent, new RegExp('rancher/tests SHA ' + old.sha));
   assert.match(comparison.textContent, /2 test selectors · 35 recorded results/);
   assert.match(comparison.textContent, /3 test selectors · 35 recorded results/);
@@ -131,8 +154,12 @@ test('Test Lab compares two saved runs, pages the recorded rows, and forgets a r
   runs = runs.filter(run => run.id !== old.id);
   await click(byText(host, 'Refresh'));
   assert.doesNotMatch(comparison.textContent, new RegExp(old.sha));
-  assert.match(comparison.textContent, /No other finished run/);
+  assert.match(comparison.textContent, /No earlier finished run/);
   runs.push(old);
   await click(byText(host, 'Refresh'));
   assert.equal(comparison.querySelector('table'), null, 'returning candidates must be explicitly selected again');
+  await click([...host.querySelectorAll('.test-history button')].find(button => button.textContent.includes(old.name)));
+  const oldest = host.querySelector('[aria-label="Compare test results"]');
+  assert.equal(oldest.querySelector('select'), null);
+  assert.match(oldest.textContent, /No earlier finished run.*open a later run/);
 });

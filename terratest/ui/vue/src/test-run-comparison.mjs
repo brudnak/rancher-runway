@@ -11,16 +11,43 @@ export const comparisonGroups = [
   ['unchanged', 'Unchanged'],
 ];
 
+// Runway saves Go RFC 3339 timestamps. Browser date parsing alone can normalize
+// impossible dates or interpret date-only strings in an unintended time zone.
+const savedTimestamp = /^(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.(\d{1,9}))?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/;
+function recordedTime(value) {
+  const match = typeof value === 'string' && savedTimestamp.exec(value);
+  if (!match) return null;
+  const [, date, fraction = '0'] = match;
+  // Parse the standard whole-second form so WebKit need not accept Go nanoseconds.
+  const instant = Date.parse(value.replace(/\.\d+(?=Z|[+-])/, ''));
+  if (!Number.isFinite(instant) || instant <= 0) return null;
+  const calendarDate = new Date(date + 'T00:00:00Z').toISOString().slice(0, 10);
+  if (calendarDate !== date) return null;
+  // Go can preserve nine fractional digits; a millisecond comparison can
+  // reverse the order of two nearby finish/start instants.
+  return BigInt(Math.floor(instant / 1000)) * 1000000000n + BigInt(fraction.padEnd(9, '0'));
+}
+
 export function canCompareRun(run) {
   return Boolean(run?.id && run.clusterId && rancherTestHost(run.host) &&
-    terminalRuns.has(run.status) && Array.isArray(run.results) && run.results.length);
+    terminalRuns.has(run.status) && recordedTime(run.startedAt) !== null && Array.isArray(run.results) && run.results.length);
 }
 
 export function baselineOptions(selected, runs) {
   if (!canCompareRun(selected)) return [];
   const host = rancherTestHost(selected.host);
-  return runs.filter(run => run.id !== selected.id && run.clusterId === selected.clusterId &&
-    canCompareRun(run) && rancherTestHost(run.host) === host);
+  const selectedStart = recordedTime(selected.startedAt);
+  return runs.filter(run => {
+    if (run.id === selected.id || run.clusterId !== selected.clusterId ||
+      !canCompareRun(run) || rancherTestHost(run.host) !== host) return false;
+    const start = recordedTime(run.startedAt);
+    if (start >= selectedStart) return false;
+    // Local Test Lab runs execute one at a time. Older records can lack a finish
+    // time. If a finish was saved, check that it supports the recorded order.
+    if (!run.finishedAt || run.finishedAt === '0001-01-01T00:00:00Z') return true;
+    const finish = recordedTime(run.finishedAt);
+    return finish !== null && finish >= start && finish <= selectedStart;
+  });
 }
 
 function outcomeGroup(before, after) {

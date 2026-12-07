@@ -34,7 +34,11 @@ Test runs and saved plans link to stable cluster IDs. **Clusters** shows the sam
 
 To investigate a newly failing test, open the later run in **Activity & results**.
 Under **Compare test results**, select a **Baseline run** with recorded results
-from the same cluster ID and target host. Each run shows its `rancher/tests`
+from the same cluster ID and target host. The baseline must have a saved start
+time strictly earlier than the selected run's start. Runway excludes missing,
+invalid and tied start times, as well as a baseline whose saved finish overlaps
+the selected run. Open a later run to use the oldest one as its baseline.
+Both start dates are shown. Each run also shows its `rancher/tests`
 source SHA, the number of test selectors saved with the run, and its recorded
 result count.
 Expand the selection differences to check whether the two runs requested the
