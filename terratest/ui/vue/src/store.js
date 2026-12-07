@@ -1,37 +1,36 @@
 import { quitRunway } from "./quit-runway.mjs";
 import { ref, reactive, computed, watch, nextTick } from "vue";
-import { writeTextToClipboard } from "./clipboard.js";
 import { resumableTab, workspaceTools } from "./home-workspace.mjs";
 import { readJSON } from "./read-json.mjs";
-import { createLatestTask, createSingleFlight } from "./local-lab.mjs";
 import { CONFIRMATION_TEXT, isConfirmed } from "./confirmation.mjs";
-import {
-  escapeHtml,
-  highlightLogLine,
-  lineMatchesLogLevel,
-  clusterItems,
-  operationOutput,
-  sameRunKey,
-  trimTrailingPathSeparator,
-  parentPath,
-} from "../../static/control_panel_utils.js";
-import {
-  activeOperations,
-  operationSnapshot,
-  runAdmissionBlocked,
-  runFolderPath,
-  runFolderAvailable,
-  runTerraformPath,
-} from "../../static/control_panel_runs.js";
+import { sameRunKey } from "../../static/control_panel_utils.js";
+import { activeOperations, operationSnapshot, runAdmissionBlocked } from "../../static/control_panel_runs.js";
 
-// Token & Config retrieval
-const setupData = JSON.parse(document.getElementById("control-panel-data")?.textContent || "{}");
-export const token = setupData.token || "";
-export const localMCPReady = setupData.localMCPReady === true;
+import { upgradeCommandModalOpen } from "./cluster-file-actions.js";
+import { apiFetch, refreshStatus, state } from "./panel-context.js";
+import {
+  logs, openCleanupBatchLogs, openCleanupLogs, openDownstreamLogs, openReadinessLogs,
+  syncCleanupBatchLogModal, syncCleanupLogModal, syncRunLogModal,
+} from "./panel-log-viewer.js";
+import {
+  gpuReminderModalOpen, lastLeaderChangeMessage, updateGPUReminder, updateLeaderTracking,
+} from "./cluster-alerts.js";
+
+export * from "./panel-context.js";
+export * from "./cluster-file-actions.js";
+export {
+  gpuReminderSettings, gpuReminderBody, gpuReminderModalOpen, saveGPUReminderSettings,
+  hideGPUReminderModal, showGPUReminderModal, pendingLeaderHighlights,
+  lastLeaderChangeMessage, updateLeaderTracking,
+} from "./cluster-alerts.js";
+export {
+  logs, activeDockerLogsClusterId, logFilename, openLogModal, closeLogModal, renderLogViewer,
+  setActiveLogContext, fetchPodLogTail, fetchDockerLogs, stopStream, streamLogs, loadLogs,
+  loadDockerLogs, loadSteveLogs, streamSteveLogs, openSetupLogs, openReadinessLogs,
+  openDownstreamLogs, openCleanupLogs, openCleanupBatchLogs, downloadLogs,
+} from "./panel-log-viewer.js";
 
 // Shared Reactive State variables
-export const state = ref(window.rancherControlPanelState || {});
-export const appBuild = computed(() => state.value?.panel?.build || setupData.build || {});
 export const bootPending = ref(true);
 export const bootDetail = ref("Checking local config, run slots, Terraform state, lifecycle processes, clusters, and AWS inventory before enabling actions.");
 export const refreshedAt = ref(null);
@@ -39,7 +38,6 @@ export const previousWorkspaceTab = ref(resumableTab(localStorage.getItem("ranch
 export const activeTab = ref("home");
 export const cacheWorkspaceIntent = ref("");
 export const activeDestroyTab = ref(localStorage.getItem("rancherDestroyTab") || "slots");
-export const refreshStatus = ref("Waiting for first refresh...");
 
 // Theme management
 const savedTheme = localStorage.getItem("rancherControlPanelTheme");
@@ -49,24 +47,6 @@ export const theme = ref(savedTheme ? savedTheme : (systemDark ? "dark" : "light
 
 // Fullscreen management
 export const fullscreen = ref(false);
-
-// Logs State
-export const logs = reactive({
-  show: false,
-  mode: "", // 'live', 'tail', 'docker', 'setup', 'linodeSetup', 'readiness', 'downstream', 'cleanup', 'linodeCleanup', 'cleanupBatch'
-  runId: "",
-  clusterId: "",
-  namespace: "",
-  podName: "",
-  rawText: "",
-  visibleText: "",
-  matchCountLabel: "0 lines",
-  level: "all", // 'all', 'info', 'debug', 'warning', 'error'
-  search: "",
-  liveState: "idle", // 'idle', 'connecting', 'live', 'stopped', 'error', and operation specific ones
-  statusText: "",
-  loading: false,
-});
 
 // Dangerous confirmation modal state
 export const dangerConfirm = reactive({
@@ -79,9 +59,6 @@ export const dangerConfirm = reactive({
   error: "",
   resolve: null,
 });
-
-// Upgrade command warning notice state
-export const upgradeCommandModalOpen = ref(false);
 
 // Manual Linode cleanup warning state
 export const manualLinodeCleanupWarning = reactive({
@@ -130,55 +107,6 @@ export const refreshInFlight = ref(false);
 export const manualRefreshInFlight = ref(false);
 export const refreshError = ref("");
 let refreshRequest = null;
-
-// Action trackers (to disable individual buttons when busy)
-export const activeDownloadClusterId = ref("");
-export const activeCopyClusterId = ref("");
-export const activeCopyHelmClusterId = ref("");
-export const activeCopyHelmUpgradeClusterId = ref("");
-export const activeOpenKubeconfigPathClusterId = ref("");
-export const activeCopyKubeconfigPathClusterId = ref("");
-export const activeCopyLinodeIPClusterId = ref("");
-export const activeDockerLogsClusterId = ref("");
-
-// GPU cost reminders state
-const gpuReminderSettingsKey = "rancherGpuReminderSettings";
-const gpuReminderIntervals = [15, 30, 60];
-const loadGPUReminderSettings = () => {
-  try {
-    const parsed = JSON.parse(localStorage.getItem(gpuReminderSettingsKey) || "{}");
-    const intervalMinutes = gpuReminderIntervals.includes(Number(parsed.intervalMinutes)) ? Number(parsed.intervalMinutes) : 15;
-    return {
-      intervalMinutes,
-      disabled: Boolean(parsed.disabled),
-      lastReminderAt: Number(parsed.lastReminderAt || 0),
-    };
-  } catch {
-    return { intervalMinutes: 15, disabled: false, lastReminderAt: 0 };
-  }
-};
-export const gpuReminderSettings = ref(loadGPUReminderSettings());
-export const gpuReminderModalOpen = ref(false);
-export const gpuReminderBody = ref("");
-
-// Helper: standard API fetch
-export const apiFetch = async (path, options = {}) => {
-  const response = await fetch(path, {
-    ...options,
-    headers: {
-      "X-Control-Panel-Token": token,
-      "Content-Type": "application/json",
-      Accept: "application/json",
-      ...(options.headers || {}),
-    },
-  });
-  if (!response.ok) {
-    const error = new Error((await response.text()).trim() || "Request failed.");
-    error.status = response.status;
-    throw error;
-  }
-  return response;
-};
 
 // Lifecycle checkers
 export const awsLifecycleRunning = computed(() =>
@@ -457,39 +385,7 @@ export const submitDangerConfirm = () => {
   closeDangerConfirm(true);
 };
 
-// GPU settings management
-export const saveGPUReminderSettings = () => {
-  localStorage.setItem(gpuReminderSettingsKey, JSON.stringify(gpuReminderSettings.value));
-  window.rancherGpuReminderSettings = gpuReminderSettings.value;
-  window.dispatchEvent(new CustomEvent("rancher-control-panel:gpu-reminders", {
-    detail: { settings: gpuReminderSettings.value }
-  }));
-};
-
-export const hideGPUReminderModal = () => {
-  gpuReminderModalOpen.value = false;
-  document.body.classList.remove("overflow-hidden");
-};
-
-export const showGPUReminderModal = clusters => {
-  const count = clusters.length;
-  const instanceTypes = [...new Set(clusters.map(c => c.gpuWorkerInstanceType).filter(Boolean))];
-  const instanceText = instanceTypes.length === 1 ? ` (${instanceTypes[0]})` : "";
-  gpuReminderBody.value = count === 1
-    ? `Reminder: 1 GPU worker node${instanceText} is active. Are you still using it?`
-    : `Reminder: ${count} GPU worker nodes${instanceText} are active. Are you still using them?`;
-
-  gpuReminderSettings.value.lastReminderAt = Date.now();
-  saveGPUReminderSettings();
-  gpuReminderModalOpen.value = true;
-  document.body.classList.add("overflow-hidden");
-};
-
-const activeGPUClusters = curState =>
-  clusterItems(curState).filter(c => c?.type === "local" && (c.gpuWorkerIp || c.gpuWorkerPrivateIp));
-
 export const maybeShowGPUReminder = curState => {
-  const clusters = activeGPUClusters(curState);
   const busy = Boolean(
     curState?.setup?.running ||
     curState?.readiness?.running ||
@@ -501,408 +397,7 @@ export const maybeShowGPUReminder = curState => {
     cleanupBatchStarting.value ||
     setupLaunchPendingUntil.value > Date.now()
   );
-  if (busy) {
-    hideGPUReminderModal();
-    return;
-  }
-  if (!clusters.length || gpuReminderSettings.value.disabled || bootPending.value) {
-    return;
-  }
-  if (gpuReminderModalOpen.value) {
-    return;
-  }
-  const intervalMs = gpuReminderSettings.value.intervalMinutes * 60 * 1000;
-  if (Date.now() - gpuReminderSettings.value.lastReminderAt < intervalMs) {
-    return;
-  }
-  showGPUReminderModal(clusters);
-};
-
-// Leader tracking and cluster highlights
-let previousLeaders = new Map();
-export const pendingLeaderHighlights = ref(new Map());
-export const lastLeaderChangeMessage = ref("");
-
-export const updateLeaderTracking = curState => {
-  const messages = [];
-  const nextLeaders = new Map();
-
-  clusterItems(curState).forEach(cluster => {
-    const pods = Array.isArray(cluster.pods) ? cluster.pods : [];
-    const currentLeader = pods.find(pod => pod.leader && pod.leaderLabel === "Leader") || pods.find(pod => pod.leader);
-    const currentLeaderName = currentLeader ? currentLeader.name : "";
-    const previousLeaderName = previousLeaders.get(cluster.id) || "";
-
-    if (currentLeaderName) {
-      nextLeaders.set(cluster.id, currentLeaderName);
-    }
-
-    if (currentLeaderName && previousLeaderName && previousLeaderName !== currentLeaderName) {
-      pendingLeaderHighlights.value.set(cluster.id, currentLeaderName);
-      window.setTimeout(() => {
-        if (pendingLeaderHighlights.value.get(cluster.id) === currentLeaderName) {
-          pendingLeaderHighlights.value.delete(cluster.id);
-        }
-      }, 4500);
-      messages.push(`${cluster.name} leader changed to ${currentLeaderName}`);
-    }
-  });
-
-  previousLeaders = nextLeaders;
-  lastLeaderChangeMessage.value = messages.join(" • ");
-};
-
-// Log viewer helpers
-export const logFilename = () => {
-  if (logs.mode === "readiness") {
-    return `readiness${logs.search ? "-filtered" : ""}.log`;
-  }
-  if (logs.mode === "downstream") {
-    return `downstream${logs.search ? "-filtered" : ""}.log`;
-  }
-  if (logs.mode === "setup" || logs.mode === "linodeSetup") {
-    return `${logs.mode === "linodeSetup" ? "linode-setup" : "setup"}${logs.search ? "-filtered" : ""}.log`;
-  }
-  if (logs.mode === "cleanup" || logs.mode === "linodeCleanup") {
-    return `${logs.mode === "linodeCleanup" ? "linode-cleanup" : "cleanup"}${logs.search ? "-filtered" : ""}.log`;
-  }
-  if (logs.mode === "cleanupBatch") {
-    return `cleanup-batch${logs.search ? "-filtered" : ""}.log`;
-  }
-  if (logs.mode === "steveLive" || logs.mode === "steveLog") {
-    return `steve-${logs.podName || "log"}${logs.search ? "-filtered" : ""}.log`;
-  }
-  const pod = logs.podName || "pod";
-  const safePod = pod.toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "") || "pod";
-  return `${safePod}-${logs.mode}${logs.search ? "-filtered" : ""}.log`;
-};
-
-export const openLogModal = () => {
-  logs.show = true;
-  document.body.classList.add("overflow-hidden");
-  window.setTimeout(() => {
-    const logBox = document.getElementById("logBox");
-    if (logBox && !logs.search) {
-      logBox.scrollTop = logBox.scrollHeight;
-    }
-  }, 50);
-};
-
-export const closeLogModal = () => {
-  logs.show = false;
-  document.body.classList.remove("overflow-hidden");
-  stopStream({ internal: true });
-};
-
-export const renderLogViewer = () => {
-  const query = logs.search.trim();
-  const entries = logs.rawText ? logs.rawText.split("\n").map((line, index) => ({ line, index: index + 1 })) : [];
-  const filteredEntries = entries.filter(entry => {
-    const queryMatches = query ? entry.line.toLowerCase().includes(query.toLowerCase()) : true;
-    return queryMatches && lineMatchesLogLevel(entry.line, logs.level);
-  });
-
-  logs.visibleText = filteredEntries.map(entry => entry.line).join("\n");
-  const filterLabel = logs.level === "all" ? "" : ` • ${logs.level.toUpperCase()}`;
-  logs.matchCountLabel = query || logs.level !== "all"
-    ? `${filteredEntries.length} of ${entries.length} lines${filterLabel}`
-    : `${entries.length} lines`;
-
-  window.setTimeout(() => {
-    const logBox = document.getElementById("logBox");
-    if (logBox && !query) {
-      logBox.scrollTop = logBox.scrollHeight;
-    }
-  }, 10);
-};
-
-export const setActiveLogContext = (mode, clusterId, namespace, podName) => {
-  logs.mode = mode;
-  logs.statusText = "";
-  logs.runId = "";
-  logs.clusterId = clusterId;
-  logs.namespace = namespace;
-  logs.podName = podName;
-};
-
-// Log handlers
-const logSnapshot = createLatestTask();
-let livePollGeneration = 0;
-let streamPollTimer = null;
-
-export const fetchPodLogTail = async (clusterId, namespace, podName, signal) => {
-  const params = new URLSearchParams({ cluster: clusterId, namespace, pod: podName });
-  const request = requestSignal => apiFetch(`/api/logs?${params.toString()}`, { signal: requestSignal });
-  const payload = signal
-    ? await (await request(signal)).json()
-    : await readJSON(request, { label: "Pod log refresh" });
-  return payload.text || "";
-};
-
-export const fetchDockerLogs = async (clusterId, signal) => {
-  const params = new URLSearchParams({ cluster: clusterId });
-  const response = await apiFetch(`/api/docker-logs?${params.toString()}`, { signal });
-  const payload = await response.json();
-  return payload.text || "";
-};
-
-export const stopStream = (options = {}) => {
-  if (!options.internal) {
-    const resume = logs.liveState === "stopped" || logs.liveState === "error";
-    if (logs.mode === "tail" || (logs.mode === "live" && resume)) {
-      streamLogs(logs.clusterId, logs.namespace, logs.podName, { preserveLogs: true });
-      return;
-    }
-    if (logs.mode === "steveLog" || (logs.mode === "steveLive" && resume)) {
-      streamSteveLogs({ runId: logs.podName }, { preserveLogs: true });
-      return;
-    }
-    if (logs.mode !== "live" && logs.mode !== "steveLive") return;
-  }
-  if (streamPollTimer) {
-    window.clearInterval(streamPollTimer);
-    streamPollTimer = null;
-  }
-  livePollGeneration += 1;
-  logSnapshot.cancel();
-  logs.loading = false;
-  activeDockerLogsClusterId.value = "";
-
-  if (logs.mode === "live" || logs.mode === "steveLive") {
-    if (!options.internal) {
-      logs.statusText = "Live log refresh stopped.";
-      logs.liveState = "stopped";
-    }
-  }
-};
-
-export const streamLogs = (clusterId, namespace, podName, options = {}) => {
-  stopStream({ internal: true });
-  setActiveLogContext("live", clusterId, namespace, podName);
-  logs.liveState = "connecting";
-  openLogModal();
-  if (!options.preserveLogs) {
-    logs.rawText = "";
-  }
-  renderLogViewer();
-  logs.statusText = `Refreshing live logs for ${podName}...`;
-
-  const generation = livePollGeneration;
-  const poll = createSingleFlight(async () => {
-    if (generation !== livePollGeneration) return;
-    try {
-      const text = await fetchPodLogTail(clusterId, namespace, podName);
-      if (generation !== livePollGeneration || logs.mode !== "live") {
-        return;
-      }
-      logs.rawText = text;
-      logs.liveState = "live";
-      renderLogViewer();
-      logs.statusText = `Live logs auto-refreshing for ${podName}`;
-    } catch (error) {
-      if (generation !== livePollGeneration || logs.mode !== "live") {
-        return;
-      }
-      const message = error instanceof Error ? error.message : "Failed to refresh live logs";
-      logs.liveState = "error";
-      logs.rawText = logs.rawText ? `${logs.rawText}\n[error] ${message}` : `[error] ${message}`;
-      renderLogViewer();
-      logs.statusText = message;
-    }
-  });
-
-  poll();
-  streamPollTimer = window.setInterval(poll, 3000);
-};
-
-function loadLogSnapshot(fetchText, loadingStatus, readyStatus) {
-  logs.liveState = "idle";
-  logs.loading = true;
-  logs.rawText = "";
-  logs.statusText = loadingStatus;
-  openLogModal();
-  renderLogViewer();
-
-  const finish = (text, status) => {
-    logs.rawText = text;
-    logs.statusText = status;
-    logs.loading = false;
-    activeDockerLogsClusterId.value = "";
-    renderLogViewer();
-  };
-  return logSnapshot.run(fetchText, text => finish(text, readyStatus), error => {
-    const message = error instanceof Error ? error.message : "Failed to load logs";
-    finish(`[error] ${message}`, message);
-  });
-}
-
-export const loadLogs = async (clusterId, namespace, podName) => {
-  stopStream({ internal: true });
-  setActiveLogContext("tail", clusterId, namespace, podName);
-  await loadLogSnapshot(
-    signal => fetchPodLogTail(clusterId, namespace, podName, signal),
-    `Loading logs for ${podName}...`, `Showing recent logs for ${podName}`,
-  );
-};
-
-export const loadDockerLogs = async cluster => {
-  const clusterId = cluster?.id || "";
-  if (!clusterId || activeDockerLogsClusterId.value === clusterId) return;
-
-  stopStream({ internal: true });
-  activeDockerLogsClusterId.value = clusterId;
-  setActiveLogContext("docker", clusterId, "linode", "rancher");
-  await loadLogSnapshot(
-    signal => fetchDockerLogs(clusterId, signal),
-    `Loading Docker logs for ${cluster.name || "Rancher"}...`, "Showing recent Docker logs",
-  );
-};
-
-export const loadSteveLogs = async run => {
-  stopStream({ internal: true });
-  setActiveLogContext("steveLog", "local", "steve", run.runId);
-  await loadLogSnapshot(async signal => {
-    const params = new URLSearchParams({ runId: run.runId });
-    const response = await apiFetch(`/api/steve/logs?${params.toString()}`, { signal });
-    return (await response.json()).text || "";
-  }, `Loading Steve logs for ${run.runId}...`, `Showing logs for Steve ${run.runId}`);
-};
-
-export const streamSteveLogs = (run, options = {}) => {
-  stopStream({ internal: true });
-  setActiveLogContext("steveLive", "local", "steve", run.runId);
-  logs.liveState = "connecting";
-  openLogModal();
-  if (!options.preserveLogs) {
-    logs.rawText = "";
-  }
-  renderLogViewer();
-  logs.statusText = `Refreshing live Steve logs for ${run.runId}...`;
-
-  const generation = livePollGeneration;
-  const poll = createSingleFlight(async () => {
-    if (generation !== livePollGeneration || logs.mode !== "steveLive") return;
-    try {
-      const params = new URLSearchParams({ runId: run.runId });
-      const data = await readJSON(signal => apiFetch(`/api/steve/logs?${params.toString()}`, { signal }), { label: "Steve log refresh" });
-      if (generation !== livePollGeneration || logs.mode !== "steveLive") {
-        return;
-      }
-      logs.rawText = data.text || "";
-      logs.liveState = "live";
-      renderLogViewer();
-      logs.statusText = `Live Steve logs auto-refreshing for ${run.runId}`;
-    } catch (error) {
-      if (generation !== livePollGeneration || logs.mode !== "steveLive") {
-        return;
-      }
-      const message = error instanceof Error ? error.message : "Failed to refresh live Steve logs";
-      logs.liveState = "error";
-      logs.rawText = logs.rawText ? `${logs.rawText}\n[error] ${message}` : `[error] ${message}`;
-      renderLogViewer();
-      logs.statusText = message;
-    }
-  });
-
-  poll();
-  streamPollTimer = window.setInterval(poll, 3000);
-};
-
-export const openSetupLogs = (linode = false, runId = "") => {
-  stopStream({ internal: true });
-  setActiveLogContext(linode ? "linodeSetup" : "setup", linode ? "linode" : "local", "terratest", "setup");
-  const setup = operationSnapshot(state.value, linode ? "linodeSetup" : "setup", runId);
-  logs.runId = runId || setup.runId || "";
-  const output = operationOutput(setup);
-  logs.rawText = output.join("\n");
-  logs.liveState = setup.running ? (linode ? "linodeSetupRunning" : "setupRunning") : setup.error ? "setupError" : setup.finishedAt ? "setupDone" : "idle";
-  renderLogViewer();
-  openLogModal();
-};
-
-export const openReadinessLogs = (runId = "") => {
-  stopStream({ internal: true });
-  setActiveLogContext("readiness", "local", "terratest", "readiness");
-  const readiness = operationSnapshot(state.value, "readiness", runId);
-  logs.runId = runId || readiness.runId || "";
-  const output = operationOutput(readiness);
-  logs.rawText = output.join("\n");
-  logs.liveState = readiness.running ? "readinessRunning" : readiness.error ? "readinessError" : readiness.finishedAt ? "readinessDone" : "idle";
-  renderLogViewer();
-  openLogModal();
-};
-
-export const openDownstreamLogs = (runId = "") => {
-  stopStream({ internal: true });
-  setActiveLogContext("downstream", "local", "terratest", "downstream");
-  const downstream = operationSnapshot(state.value, "downstream", runId);
-  logs.runId = runId || downstream.runId || "";
-  logs.rawText = operationOutput(downstream).join("\n");
-  logs.liveState = downstream.running ? "downstreamRunning" : downstream.error ? "downstreamError" : downstream.finishedAt ? "downstreamDone" : "idle";
-  renderLogViewer();
-  openLogModal();
-};
-
-export const openCleanupLogs = (linode = false) => {
-  stopStream({ internal: true });
-  setActiveLogContext(linode ? "linodeCleanup" : "cleanup", linode ? "linode" : "local", "terratest", "cleanup");
-  const cleanup = linode ? state.value?.linodeCleanup || {} : state.value?.cleanup || {};
-  const output = operationOutput(cleanup);
-  logs.rawText = output.join("\n");
-  logs.liveState = cleanup.running
-    ? (linode ? "linodeCleanupRunning" : "cleanupRunning")
-    : cleanup.error
-      ? (linode ? "linodeCleanupError" : "cleanupError")
-      : cleanup.warning && cleanup.finishedAt
-        ? "cleanupWarning"
-        : cleanup.finishedAt
-          ? (linode ? "linodeCleanupDone" : "cleanupDone")
-          : "idle";
-  renderLogViewer();
-  openLogModal();
-};
-
-const cleanupBatchLiveState = cleanupBatch => {
-  if (cleanupBatch?.running) return cleanupBatch.cancelRequested ? "cleanupBatchCanceling" : "cleanupBatchRunning";
-  if (cleanupBatch?.error || (Array.isArray(cleanupBatch?.failures) && cleanupBatch.failures.length)) return "cleanupBatchError";
-  if (cleanupBatch?.warning && cleanupBatch?.finishedAt) return "cleanupBatchWarning";
-  if (cleanupBatch?.finishedAt) return "cleanupBatchDone";
-  return "idle";
-};
-
-export const openCleanupBatchLogs = () => {
-  stopStream({ internal: true });
-  setActiveLogContext("cleanupBatch", "local", "terratest", "cleanup-batch");
-  const cleanupBatch = state.value?.cleanupBatch || {};
-  logs.rawText = operationOutput(cleanupBatch).join("\n");
-  logs.liveState = cleanupBatchLiveState(cleanupBatch);
-  renderLogViewer();
-  openLogModal();
-};
-
-const syncCleanupBatchLogModal = currentState => {
-  if (!logs.show || logs.mode !== "cleanupBatch") return;
-  const cleanupBatch = currentState?.cleanupBatch || {};
-  logs.rawText = operationOutput(cleanupBatch).join("\n");
-  logs.liveState = cleanupBatchLiveState(cleanupBatch);
-  renderLogViewer();
-};
-
-const syncCleanupLogModal = currentState => {
-  if (!logs.show || !["cleanup", "linodeCleanup"].includes(logs.mode)) return;
-  const linode = logs.mode === "linodeCleanup";
-  const cleanup = linode ? currentState?.linodeCleanup || {} : currentState?.cleanup || {};
-  logs.rawText = operationOutput(cleanup).join("\n");
-  logs.liveState = cleanup.running
-    ? (linode ? "linodeCleanupRunning" : "cleanupRunning")
-    : cleanup.error
-      ? (linode ? "linodeCleanupError" : "cleanupError")
-      : cleanup.warning && cleanup.finishedAt
-        ? "cleanupWarning"
-        : cleanup.finishedAt
-          ? (linode ? "linodeCleanupDone" : "cleanupDone")
-          : "idle";
-  renderLogViewer();
+  updateGPUReminder(curState, busy, bootPending.value);
 };
 
 export const reviewManualLinodeCleanupWarning = () => {
@@ -915,193 +410,6 @@ export const reviewManualLinodeCleanupWarning = () => {
     return;
   }
   openCleanupLogs(false);
-};
-
-const syncRunLogModal = currentState => {
-  if (!logs.show || !["setup", "linodeSetup", "readiness", "downstream"].includes(logs.mode)) return;
-  const operation = operationSnapshot(currentState, logs.mode, logs.runId);
-  logs.rawText = operationOutput(operation).join("\n");
-  logs.liveState = operation.running ? `${logs.mode}Running` : operation.error ? `${logs.mode}Error` : operation.finishedAt ? `${logs.mode}Done` : "idle";
-  renderLogViewer();
-};
-
-export const downloadLogs = () => {
-  const text = logs.visibleText || logs.rawText;
-  if (!text) {
-    logs.statusText = "No logs to download yet.";
-    return;
-  }
-  const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = logFilename();
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  URL.revokeObjectURL(url);
-  logs.statusText = `Downloaded ${link.download}`;
-};
-
-// Clipboard copy helpers
-export const copyTextToClipboard = async (text, successMessage) => {
-  const value = String(text || "").trim();
-  if (!value) {
-    refreshStatus.value = "No value is available to copy yet.";
-    return false;
-  }
-  try {
-    await writeTextToClipboard(value);
-    refreshStatus.value = successMessage;
-    return true;
-  } catch (error) {
-    refreshStatus.value = error instanceof Error ? error.message : "Failed to copy to clipboard.";
-    return false;
-  }
-};
-
-// Path operations
-export const openLocalPath = async (rawPath, options = {}) => {
-  const path = String(rawPath || "").trim();
-  if (!path) {
-    refreshStatus.value = "No local path recorded to open.";
-    return false;
-  }
-  try {
-    const response = await apiFetch("/api/open-path", {
-      method: "POST",
-      body: JSON.stringify({ path: rawPath, reveal: Boolean(options.reveal) }),
-    });
-    refreshStatus.value = options.reveal ? "Revealed local path." : "Opened local folder.";
-    return true;
-  } catch (error) {
-    refreshStatus.value = error instanceof Error ? error.message : "Failed to open local path.";
-    return false;
-  }
-};
-
-// Kubeconfig, Helm, and Linode actions
-export const openKubeconfigFolder = async cluster => {
-  const clusterId = cluster?.id || "";
-  if (!clusterId || activeOpenKubeconfigPathClusterId.value) return;
-
-  activeOpenKubeconfigPathClusterId.value = clusterId;
-  const opened = await openLocalPath(cluster?.kubeconfigPath || "", { reveal: true });
-  activeOpenKubeconfigPathClusterId.value = "";
-  flashKubeconfigPathAction(clusterId, "open", opened ? "success" : "error");
-};
-
-export const copyKubeconfigPath = async cluster => {
-  const clusterId = cluster?.id || "";
-  if (!clusterId || activeCopyKubeconfigPathClusterId.value) return;
-
-  activeCopyKubeconfigPathClusterId.value = clusterId;
-  const copied = await copyTextToClipboard(cluster?.kubeconfigPath || "", "Copied kubeconfig path to clipboard.");
-  activeCopyKubeconfigPathClusterId.value = "";
-  flashKubeconfigPathAction(clusterId, "copy", copied ? "success" : "error");
-};
-
-export const copyLinodeIP = async cluster => {
-  const clusterId = cluster?.id || "";
-  if (!clusterId || activeCopyLinodeIPClusterId.value) return;
-
-  activeCopyLinodeIPClusterId.value = clusterId;
-  const copied = await copyTextToClipboard(cluster?.loadBalancer || "", "Copied Linode IP to clipboard.");
-  activeCopyLinodeIPClusterId.value = "";
-  flashKubeconfigPathAction(clusterId, "copy-linode-ip", copied ? "success" : "error");
-};
-
-export const downloadKubeconfig = async clusterId => {
-  if (activeDownloadClusterId.value) return;
-  activeDownloadClusterId.value = clusterId;
-  refreshStatus.value = "Downloading kubeconfig...";
-  try {
-    const response = await apiFetch("/api/kubeconfig/save", {
-      method: "POST",
-      body: JSON.stringify({ cluster: clusterId }),
-    });
-    const data = await response.json();
-    refreshStatus.value = `Saved ${data.filename || "kubeconfig"} to Downloads.`;
-  } catch (error) {
-    refreshStatus.value = error instanceof Error ? error.message : "Failed download.";
-  } finally {
-    activeDownloadClusterId.value = "";
-  }
-};
-
-export const copyKubeconfig = async clusterId => {
-  if (activeCopyClusterId.value) return;
-  activeCopyClusterId.value = clusterId;
-  refreshStatus.value = "Copying kubeconfig...";
-
-  try {
-    const response = await apiFetch(`/api/kubeconfig?cluster=${encodeURIComponent(clusterId)}`, { headers: { Accept: "application/x-yaml" } });
-    await writeTextToClipboard(await response.text());
-    refreshStatus.value = "Copied kubeconfig to clipboard.";
-  } catch (error) {
-    refreshStatus.value = error instanceof Error ? error.message : "Failed to copy kubeconfig.";
-  } finally {
-    activeCopyClusterId.value = "";
-  }
-};
-
-export const copyHelmInstallCommand = async (clusterId, mode = "install") => {
-  const upgradeMode = mode === "upgrade";
-  if (upgradeMode ? activeCopyHelmUpgradeClusterId.value : activeCopyHelmClusterId.value) return;
-
-  if (upgradeMode) {
-    activeCopyHelmUpgradeClusterId.value = clusterId;
-  } else {
-    activeCopyHelmClusterId.value = clusterId;
-  }
-  refreshStatus.value = upgradeMode ? "Copying prepared Helm upgrade command..." : "Copying Helm install command...";
-
-  try {
-    const response = await apiFetch(`/api/helm-command?cluster=${encodeURIComponent(clusterId)}${upgradeMode ? "&mode=upgrade" : ""}`);
-    await writeTextToClipboard(await response.text());
-    refreshStatus.value = upgradeMode ? "Copied prepared Helm upgrade command to clipboard." : "Copied Helm install command to clipboard.";
-    if (upgradeMode) {
-      upgradeCommandModalOpen.value = true;
-    }
-  } catch (error) {
-    refreshStatus.value = error instanceof Error ? error.message : "Failed to copy Helm command.";
-  } finally {
-    if (upgradeMode) {
-      activeCopyHelmUpgradeClusterId.value = "";
-    } else {
-      activeCopyHelmClusterId.value = "";
-    }
-  }
-};
-
-// Kubeconfig Path Action Feedbacks
-export const kubeconfigPathActionFeedback = reactive(new Map());
-const kubeconfigPathActionTimers = new Map();
-
-export const flashKubeconfigPathAction = (clusterId, action, status) => {
-  const key = `${action}:${clusterId}`;
-  window.clearTimeout(kubeconfigPathActionTimers.get(key));
-  kubeconfigPathActionFeedback.set(key, status);
-  kubeconfigPathActionTimers.set(key, window.setTimeout(() => {
-    if (kubeconfigPathActionFeedback.get(key) === status) {
-      kubeconfigPathActionFeedback.delete(key);
-    }
-  }, 1800));
-};
-
-// GPU Command copying feedback
-export const gpuCommandCopyFeedback = reactive(new Map());
-const gpuCommandCopyTimers = new Map();
-
-export const flashGPUCommandCopy = (clusterId, commandIndex, status) => {
-  const key = `${clusterId}:${commandIndex}`;
-  window.clearTimeout(gpuCommandCopyTimers.get(key));
-  gpuCommandCopyFeedback.set(key, status);
-  gpuCommandCopyTimers.set(key, window.setTimeout(() => {
-    if (gpuCommandCopyFeedback.get(key) === status) {
-      gpuCommandCopyFeedback.delete(key);
-    }
-  }, 1800));
 };
 
 // Main operational runners

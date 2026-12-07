@@ -11,6 +11,7 @@ func TestControlPanelBundlesIndependentDownstreamLifecycle(t *testing.T) {
 	destroySource := controlPanelVueSource(t, "DestroyPanel.vue")
 	clustersSource := controlPanelVueSource(t, "ClustersPanel.vue")
 	storeSource := controlPanelVueSource(t, "store.js")
+	logsSource := controlPanelVueSource(t, "panel-log-viewer.js")
 
 	for _, marker := range []string{
 		`activeOperationsInState(state.value)`,
@@ -45,14 +46,23 @@ func TestControlPanelBundlesIndependentDownstreamLifecycle(t *testing.T) {
 	for _, marker := range []string{
 		`/api/downstream/retry`,
 		`confirmText: "Retry downstream"`,
-		`export const openDownstreamLogs = (runId = "") =>`,
-		`operationSnapshot(state.value, "downstream", runId)`,
 		`runProvisioningBlocked(targetRunId)`,
 		`syncRunLogModal(fetched)`,
-		`operationSnapshot(currentState, logs.mode, logs.runId)`,
 	} {
 		if !strings.Contains(storeSource, marker) {
 			t.Fatalf("control panel store is missing downstream marker %q", marker)
+		}
+	}
+
+	for _, marker := range []string{
+		`export const openDownstreamLogs = (runId = "") =>`,
+		`operationSnapshot(state.value, "downstream", runId)`,
+		`operationSnapshot(currentState, logs.mode, logs.runId)`,
+		`cleanup.warning && cleanup.finishedAt`,
+		`cleanupBatch?.warning && cleanupBatch?.finishedAt`,
+	} {
+		if !strings.Contains(logsSource, marker) {
+			t.Fatalf("log viewer is missing operation marker %q", marker)
 		}
 	}
 
@@ -101,8 +111,6 @@ func TestControlPanelBundlesIndependentDownstreamLifecycle(t *testing.T) {
 		`manualLinodeCleanupWarning.show = true`,
 		`maybeShowManualLinodeCleanupWarning(fetched)`,
 		`syncCleanupLogModal`,
-		`cleanup.warning && cleanup.finishedAt`,
-		`cleanupBatch?.warning && cleanupBatch?.finishedAt`,
 	} {
 		if !strings.Contains(storeSource, marker) {
 			t.Fatalf("control panel store is missing cleanup-warning behavior marker %q", marker)

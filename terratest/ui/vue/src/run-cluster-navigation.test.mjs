@@ -37,7 +37,8 @@ const setIntervalForApp = window.setInterval;
 window.setInterval = () => 0;
 const {default: Clusters} = await import('./ClustersPanel.vue');
 const {default: Runs} = await import('./WorkspaceRunsPanel.vue');
-const {state, activeTab, logs, loadLogs, loadDockerLogs, loadSteveLogs, openCleanupLogs, closeLogModal, stopStream} = await import('./store.js');
+const store = await import('./store.js');
+const {state, activeTab, logs, loadLogs, loadDockerLogs, loadSteveLogs, openCleanupLogs, closeLogModal, stopStream} = store;
 window.setInterval = setIntervalForApp;
 hook.deregister();
 
@@ -161,4 +162,78 @@ test('Start live on a recent pod log follows that pod and only polls once at a t
   assert.equal(logs.liveState, 'live');
   stopStream(); // Stop live.
   assert.equal(logs.liveState, 'stopped');
+});
+
+test('refresh keeps an open downstream log on the selected run', async t => {
+  t.after(closeLogModal);
+  const first = {operation: 'downstream', runId: 'run-a', running: true, output: ['still running A']};
+  const selected = {operation: 'downstream', runId: 'run-b', running: true, output: ['starting B']};
+  state.value = {runOperations: [first, selected]};
+  store.openDownstreamLogs('run-b');
+  assert.equal(logs.liveState, 'downstreamRunning');
+  assert.equal(logs.visibleText, 'starting B');
+
+  const finished = {...selected, running: false, finishedAt: '2026-11-20T10:00:00Z', output: ['finished B']};
+  t.mock.method(globalThis, 'fetch', async path => {
+    assert.equal(path, '/api/state');
+    return Response.json({runOperations: [first, finished]});
+  });
+  await store.refresh();
+  assert.equal(logs.runId, 'run-b');
+  assert.equal(logs.visibleText, 'finished B');
+  assert.equal(logs.liveState, 'downstreamDone');
+});
+
+test('copying a prepared Helm command shares the busy, notice and modal state exposed by the store', async t => {
+  let finish;
+  t.mock.method(globalThis, 'fetch', path => {
+    assert.equal(path, '/api/helm-command?cluster=run-b-ha&mode=upgrade');
+    return new Promise(resolve => { finish = resolve; });
+  });
+  const copied = [];
+  const previous = window.runtime;
+  window.runtime = {ClipboardSetText: text => { copied.push(text); }};
+  t.after(() => { window.runtime = previous; store.upgradeCommandModalOpen.value = false; });
+
+  const pending = store.copyHelmInstallCommand('run-b-ha', 'upgrade');
+  assert.equal(store.activeCopyHelmUpgradeClusterId.value, 'run-b-ha');
+  assert.equal(store.upgradeCommandModalOpen.value, false);
+  finish(new Response('helm upgrade rancher ./chart'));
+  await pending;
+  assert.deepEqual(copied, ['helm upgrade rancher ./chart']);
+  assert.equal(store.activeCopyHelmUpgradeClusterId.value, '');
+  assert.equal(store.upgradeCommandModalOpen.value, true);
+  assert.match(store.refreshStatus.value, /Copied prepared Helm upgrade command/);
+});
+
+test('GPU reminders stay quiet during launch and remember the alert after the workspace is idle', () => {
+  const cluster = {type: 'local', gpuWorkerIp: '10.0.0.1', gpuWorkerInstanceType: 'g5.xlarge'};
+  const current = {clusters: {items: [cluster]}};
+  const previousSettings = {...store.gpuReminderSettings.value};
+  const previousLaunch = store.setupLaunchPendingUntil.value;
+  const previousBoot = store.bootPending.value;
+  const storage = globalThis.localStorage;
+  const saved = new Map();
+  globalThis.localStorage = {getItem: key => saved.get(key) ?? null, setItem: (key, value) => saved.set(key, value)};
+  try {
+    store.bootPending.value = false;
+    store.gpuReminderSettings.value = {intervalMinutes: 15, disabled: false, lastReminderAt: 0};
+    store.setupLaunchPendingUntil.value = Date.now() + 10_000;
+    store.maybeShowGPUReminder(current);
+    assert.equal(store.gpuReminderModalOpen.value, false);
+    store.setupLaunchPendingUntil.value = 0;
+    store.maybeShowGPUReminder(current);
+    assert.equal(store.gpuReminderModalOpen.value, true);
+    assert.match(store.gpuReminderBody.value, /1 GPU worker node \(g5\.xlarge\)/);
+    assert.ok(JSON.parse(saved.get('rancherGpuReminderSettings')).lastReminderAt > 0);
+    store.hideGPUReminderModal();
+    store.maybeShowGPUReminder(current);
+    assert.equal(store.gpuReminderModalOpen.value, false);
+  } finally {
+    globalThis.localStorage = storage;
+    store.gpuReminderSettings.value = previousSettings;
+    store.setupLaunchPendingUntil.value = previousLaunch;
+    store.bootPending.value = previousBoot;
+    store.hideGPUReminderModal();
+  }
 });
