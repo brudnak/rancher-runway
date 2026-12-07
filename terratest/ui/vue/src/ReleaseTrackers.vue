@@ -5,18 +5,37 @@ import {savedTeam,savedTeamMe} from './team-settings-store.mjs';
 import ReleaseMonthPicker from './ReleaseMonthPicker.vue';
 import {myWorkSnapshot} from './my-work-store.mjs';
 import {apiFetch,setActivePanelTab} from './store.js';
-import {trackerLibrary,trackerError,trackerBusy,trackerNotice,trackerLoading,trackerAction,selectedTracker,selectedMilestone,loadTrackers,changeTracker} from './release-trackers-store.mjs';
+import {trackerLibrary,trackerError,trackerBusy,trackerNotice,trackerLoading,trackerAction,selectedTracker,trackerQueueIntent,openTrackerQueue,loadTrackers,changeTracker} from './release-trackers-store.mjs';
 import {milestoneKey,localDay,workingDays,effectiveCheckpoints,extractPlanDates,checkpointOptions,extractReleaseMonth,monthName,canIncludeSavedWork,trackerIssues} from './release-trackers.mjs';
 import {myWorkRows,myWorkMetrics} from './my-work.mjs';
 import {issuePackageSummaries} from './issue-packages-store.mjs';
 import {filterMilestones} from './milestones.mjs';
-defineProps({compact:Boolean});
+const props = defineProps({compact:Boolean});
 const expanded=ref({});
-watch(selectedTracker,id=>{if(id)expanded.value[id]=true;},{immediate:true});
 watch(()=>trackerLibrary.value.trackers,items=>{if(!Object.keys(expanded.value).length&&items.length)expanded.value[items.find(t=>!t.archived)?.id||items[0].id]=true;},{immediate:true});
+function closeEditor() { draft.value=null; originalTracker.value=null; }
 function includeSaved(){const saved=myWorkSnapshot.value;if(!saved)return;draft.value.milestones=draft.value.milestones.filter(m=>milestoneKey(m.config)!==milestoneKey(saved.config));draft.value.milestones.push({config:{...saved.config},snapshot:saved});}
 const planFilename=ref(''),planNotice=ref(''),suggestedVersions=ref([]);
 const draft=ref(null),showArchived=ref(false),repo=ref('rancher/rancher'),search=ref(''),found=ref([]),lookupBusy=ref(false),lookupError=ref(''),sourceText=ref(''),proposals=ref([]),importError=ref(''),importBusy=ref(false),importOpen=ref(false),deleteConfirm=ref(false),holidayText=ref(''),today=ref(localDay());
+const originalTracker = ref(null);
+const draftRevision = computed(() => {
+ const original = originalTracker.value;
+ if (!original) return undefined;
+ const library = trackerLibrary.value;
+ if (original.revision === library.revision) return original.revision;
+ const latest = library.trackers.find(item => item.id === original.id);
+ return JSON.stringify(latest) === original.json ? library.revision : original.revision;
+});
+const draftIsStale = computed(() => !!draft.value?.id && draftRevision.value !== trackerLibrary.value.revision);
+
+watch([selectedTracker, trackerQueueIntent], ([id, intent]) => {
+ if (!id) return;
+ expanded.value[id] = true;
+ if (!props.compact || intent?.trackerId !== id) return;
+ if (intent.archived) showArchived.value = true;
+ const tracker = trackerLibrary.value.trackers.find(item => item.id === id);
+ if (tracker && !tracker.milestones.length && !tracker.issues?.length) trackerQueueIntent.value = null;
+}, {immediate:true});
 const tick=setInterval(()=>today.value=localDay(),60000);onBeforeUnmount(()=>clearInterval(tick));onMounted(loadTrackers);
 const canOpenEditor = computed(() => !trackerBusy.value && !draft.value);
 const trackers=computed(()=>trackerLibrary.value.trackers.filter(t=>showArchived.value||!t.archived));
@@ -24,14 +43,16 @@ const choices=computed(()=>filterMilestones(found.value,search.value));
 const uid=()=>crypto.randomUUID();
 function edit(tracker){
  if (!canOpenEditor.value) return;
- draft.value=tracker?JSON.parse(JSON.stringify(tracker)):{id:'',month:localDay().slice(0,7),name:monthName(localDay().slice(0,7)),notes:'',archived:false,milestones:[],checkpoints:[],holidays:[],planRepo:'rancher/rancher',issueLabel:'team/frameworks',teamMembers:[...savedTeam.value],teamMe:savedTeamMe.value};draft.value.teamMembers??=[...savedTeam.value];draft.value.teamMe??=savedTeamMe.value;repo.value=draft.value.planRepo||'rancher/rancher';draft.value.checkpoints=checkpointOptions(draft.value.checkpoints,!tracker);planFilename.value='';planNotice.value='';suggestedVersions.value=[...(draft.value.planVersions||[])];holidayText.value=draft.value.holidays.join('\n');sourceText.value='';proposals.value=[];importError.value='';importOpen.value=false;deleteConfirm.value=false;found.value=[];lookupError.value='';}
+ originalTracker.value = tracker ? {id:tracker.id, revision:trackerLibrary.value.revision, json:JSON.stringify(tracker)} : null;
+ draft.value=tracker?JSON.parse(originalTracker.value.json):{id:'',month:localDay().slice(0,7),name:monthName(localDay().slice(0,7)),notes:'',archived:false,milestones:[],checkpoints:[],holidays:[],planRepo:'rancher/rancher',issueLabel:'team/frameworks',teamMembers:[...savedTeam.value],teamMe:savedTeamMe.value};draft.value.teamMembers??=[...savedTeam.value];draft.value.teamMe??=savedTeamMe.value;repo.value=draft.value.planRepo||'rancher/rancher';draft.value.checkpoints=checkpointOptions(draft.value.checkpoints,!tracker);planFilename.value='';planNotice.value='';suggestedVersions.value=[...(draft.value.planVersions||[])];holidayText.value=draft.value.holidays.join('\n');sourceText.value='';proposals.value=[];importError.value='';importOpen.value=false;deleteConfirm.value=false;found.value=[];lookupError.value='';}
 async function lookup(){lookupBusy.value=true;lookupError.value='';found.value=[];const value=repo.value.trim();try{const response=await apiFetch('/api/issue-radar/milestones',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({repo:value})});if(!response.ok)throw new Error(await response.text());const data=await response.json();if(repo.value.trim()===value)found.value=(data.milestones||[]).map(m=>({...m,repo:value.toLowerCase()}));if(!found.value.length)lookupError.value='No milestones found.';}catch(e){lookupError.value=e.message;}finally{lookupBusy.value=false;}}
 function link(m){const config={repo:m.repo,milestone:m.number,scope:'all',user:'',label:''};if(draft.value.milestones.some(x=>milestoneKey(x.config)===milestoneKey(config)))return;draft.value.milestones.push({config,snapshot:{milestone:m}});}
 function unlink(m){const key=milestoneKey(m.config);draft.value.milestones=draft.value.milestones.filter(x=>milestoneKey(x.config)!==key);draft.value.checkpoints=draft.value.checkpoints.filter(c=>c.milestone!==key);}
 function addDate(){draft.value.checkpoints.push({id:uid(),name:'',date:'',milestone:'',tentative:false,source:''});}
-async function save(){if(!draft.value.id)draft.value.checkpoints.forEach(c=>{if(!c.date)c.disabled=true;});draft.value.planRepo=repo.value.trim();draft.value.holidays=holidayText.value.split(/[\s,]+/).filter(Boolean);if(await changeTracker('save',draft.value))draft.value=null;}
-async function remove(){if(await changeTracker('delete',draft.value)){if(selectedTracker.value===draft.value.id){selectedTracker.value='';selectedMilestone.value='';}draft.value=null;}}
-function open(t,m){selectedTracker.value=t.id;selectedMilestone.value=m?milestoneKey(m.config):'';setActivePanelTab('my-work');}
+async function save(){if(draftIsStale.value)return;if(!draft.value.id)draft.value.checkpoints.forEach(c=>{if(!c.date)c.disabled=true;});draft.value.planRepo=repo.value.trim();draft.value.holidays=holidayText.value.split(/[\s,]+/).filter(Boolean);if(await changeTracker('save',draft.value,undefined,draftRevision.value))closeEditor();}
+async function remove(){
+ if (!draftIsStale.value && await changeTracker('delete',draft.value,undefined,draftRevision.value)) closeEditor();
+}
 function metrics(t){return myWorkMetrics(myWorkRows({issues:trackerIssues([t],t.id)},issuePackageSummaries.value));}
 function next(t){return effectiveCheckpoints(t).find(c=>c.date>=today.value);}
 function countdown(t){const n=next(t);if(!n)return effectiveCheckpoints(t).length?'All scheduled dates have passed':'Add your release dates';const days=workingDays(n.date,t.holidays,today.value);return n.date===today.value?`${n.name} is today`:`${days} working ${days===1?'day':'days'} until ${n.name.toLowerCase()}`;}
@@ -56,6 +77,7 @@ function applyDates(){for(const p of proposals.value.filter(x=>x.selected)){cons
  <p v-if="trackerNotice" role="status" class="rt-plan-notice">{{trackerNotice}}</p>
  <p v-if="trackerError" class="rt-error" role="alert">{{trackerError}}</p>
  <form v-if="draft" class="rt-editor" @submit.prevent="save">
+ <p v-if="draftIsStale" class="rt-error" role="alert">The saved tracker changed or was removed in another view. Your edits are still here. Copy any changes you want to keep before closing this draft.</p>
  <fieldset :disabled="trackerBusy||importBusy"><legend>{{draft.id?'Edit release tracker':'New release tracker'}}</legend>
  <div v-if="!draft.id" class="rt-simple-create">
  <div class="rt-month-name"><label>Release month<ReleaseMonthPicker :model-value="draft.month" @update:model-value="changeMonth"/></label><label>Tracker name<input v-model="draft.name" required maxlength="120" placeholder="October 2026"/><small class="rt-muted">Suggested from your month. Rename it anytime.</small></label></div>
@@ -87,14 +109,14 @@ function applyDates(){for(const p of proposals.value.filter(x=>x.selected)){cons
  <div v-for="c in draft.checkpoints" :key="c.id" class="rt-date-row rt-checkpoint" :class="{'rt-checkpoint-off':c.disabled}"><input type="checkbox" :checked="!c.disabled" @change="c.disabled=!$event.target.checked" :aria-label="`Include ${c.name||'custom checkpoint'} in schedule`"/><input v-model="c.name" required maxlength="120" placeholder="Checkpoint name" aria-label="Checkpoint name"/><input type="date" v-model="c.date" :required="!c.disabled && !!draft.id" :disabled="c.disabled" min="2000-01-01" max="2200-12-31" aria-label="Checkpoint date"/><select v-model="c.milestone" :disabled="c.disabled" aria-label="Checkpoint scope"><option value="">Shared release date</option><option v-for="m in draft.milestones" :value="milestoneKey(m.config)">{{m.snapshot?.milestone.title}}</option></select><label class="rt-inline"><input type="checkbox" v-model="c.tentative" :disabled="c.disabled"/>Tentative</label><button v-if="!c.kind" type="button" @click="draft.checkpoints=draft.checkpoints.filter(x=>x.id!==c.id)" :aria-label="`Remove ${c.name||'checkpoint'}`">Remove</button></div>
  <details class="rt-calendar"><summary>Working-day calendar</summary><p class="rt-muted">Monday–Friday, excluding today and including the deadline. Add your holidays as YYYY-MM-DD, one per line.</p><textarea v-model="holidayText" rows="3" aria-label="Excluded holidays" placeholder="2026-10-12"/></details>
  </details>
- <footer class="rt-actions"><button v-if="draft.id" type="button" @click="deleteConfirm=!deleteConfirm">Delete tracker</button><span class="rt-spacer"/><button type="button" @click="draft=null">Cancel</button><button class="rt-primary">{{trackerBusy?'Saving…':draft.id?'Save & load release issues':'Create & load release issues'}}</button></footer>
- <div v-if="deleteConfirm" class="rt-delete"><p>Delete this tracker and its schedule? Issue packages and buckets will remain.</p><button type="button" @click="remove">Delete tracker and schedule</button></div>
+ <footer class="rt-actions"><button v-if="draft.id" type="button" :disabled="draftIsStale" @click="deleteConfirm=!deleteConfirm">Delete tracker</button><span class="rt-spacer"/><button type="button" @click="closeEditor">Cancel</button><button class="rt-primary" :disabled="draftIsStale">{{trackerBusy?'Saving…':draft.id?'Save & load release issues':'Create & load release issues'}}</button></footer>
+ <div v-if="deleteConfirm" class="rt-delete"><p>Delete this tracker and its schedule? Issue packages and buckets will remain.</p><button type="button" :disabled="draftIsStale" @click="remove">Delete tracker and schedule</button></div>
  </fieldset></form>
  <div v-if="!trackers.length&&!draft" class="rt-empty"><h3>A clear view of your next release.</h3><p>Link GitHub milestones, set your dates, and keep the work together.</p><button @click="edit()" :disabled="!canOpenEditor">Create your first tracker →</button></div>
  <div v-if="compact" class="rt-groups"><article v-for="t in trackers" :key="t.id" class="rt-group"><div class="rt-group-heading"><button class="rt-expand" :aria-expanded="!!expanded[t.id]" @click="expanded[t.id]=!expanded[t.id]"><span>{{expanded[t.id]?'▾':'▸'}}</span><strong>{{t.name}}</strong><span class="rt-muted">{{t.milestones.map(m=>m.snapshot?.milestone.title||'#'+m.config.milestone).join(' · ')||(t.issues?.length?`${t.issues.length} individually added issues`:'No issues added yet')}}</span><span class="rt-muted">{{metrics(t).open}} remaining</span><span class="rt-next">{{countdown(t)}}</span></button><button @click="edit(t)" :disabled="!canOpenEditor" :aria-label="`Edit ${t.name}`">Edit</button><button :disabled="trackerBusy||(!t.milestones.length&&!t.issues?.length)" @click="changeTracker('refresh',t)" :aria-label="`Refresh ${t.name} issues`">{{trackerAction===`refresh:${t.id}`?'Refreshing…':'Refresh issues'}}</button></div><div v-if="expanded[t.id]" class="rt-group-body"><div v-if="!t.milestones.length&&!t.issues?.length" class="rt-empty"><h3>Add issues to {{t.name}}</h3><p>Choose individual issues in Issue Radar, or link a GitHub milestone to bring its issues into this release.</p><div class="rt-actions"><button class="rt-primary" @click="setActivePanelTab('issues')">Find issues in Issue Radar</button><button @click="edit(t)" :disabled="!canOpenEditor">Link a GitHub milestone</button><button v-if="canIncludeSavedWork(t,myWorkSnapshot)" :disabled="trackerBusy" @click="changeTracker('attach-saved-work',t)">Include existing My Work · {{myWorkSnapshot.milestone.title}}</button></div></div><slot v-else name="tracker" :tracker="t"/></div></article></div>
- <div v-else class="rt-grid"><article v-for="t in trackers" :key="t.id" class="rt-card" :class="{'rt-selected':selectedTracker===t.id,'rt-archived':t.archived}"><div class="rt-card-top"><button class="rt-title" @click="open(t)">{{t.name}} <small v-if="t.archived">Archived</small></button><button @click="edit(t)" :disabled="!canOpenEditor" :aria-label="`Edit ${t.name}`">Edit</button></div><p class="rt-countdown">{{countdown(t)}}</p><div class="rt-milestones"><button v-for="m in t.milestones" :key="milestoneKey(m.config)" @click="open(t,m)" :title="m.config.repo">{{m.snapshot?.milestone.title||`#${m.config.milestone}`}}</button><span v-if="!t.milestones.length" class="rt-muted">No milestones linked yet</span></div>
+ <div v-else class="rt-grid"><article v-for="t in trackers" :key="t.id" class="rt-card" :class="{'rt-selected':selectedTracker===t.id,'rt-archived':t.archived}"><div class="rt-card-top"><button class="rt-title" @click="openTrackerQueue(t)">{{t.name}} <small v-if="t.archived">Archived</small></button><button @click="edit(t)" :disabled="!canOpenEditor" :aria-label="`Edit ${t.name}`">Edit</button></div><p class="rt-countdown">{{countdown(t)}}</p><div class="rt-milestones"><button v-for="m in t.milestones" :key="milestoneKey(m.config)" @click="openTrackerQueue(t,m)" :title="m.config.repo">{{m.snapshot?.milestone.title||`#${m.config.milestone}`}}</button><span v-if="!t.milestones.length" class="rt-muted">No milestones linked yet</span></div>
  <div class="rt-timeline"><div v-for="c in effectiveCheckpoints(t).slice(0,8)" :key="c.id" :class="{'rt-past':c.date<today}" :title="c.milestone||'Shared release date'"><i/><strong>{{displayDate(c.date)}}</strong><span>{{c.name}}{{c.tentative?' · tentative':''}}</span><small v-if="c.milestone">{{t.milestones.find(m=>milestoneKey(m.config)===c.milestone)?.snapshot?.milestone.title}}</small></div></div><button v-if="effectiveCheckpoints(t).length>8" class="rt-muted" @click="edit(t)" :disabled="!canOpenEditor">View all {{effectiveCheckpoints(t).length}} dates</button>
- <div class="rt-health"><span><b>{{metrics(t).open}}</b> remaining</span><span><b>{{metrics(t).needsPlan}}</b> need plans</span><span><b>{{metrics(t).validated}}</b> validated</span></div><footer class="rt-card-footer"><button @click="open(t)">Open work →</button><button :disabled="trackerBusy||!!draft||(!t.milestones.length&&!t.issues?.length)" @click="changeTracker('refresh',t)">{{trackerAction===`refresh:${t.id}`?'Refreshing…':'Refresh issues'}}</button></footer><small class="rt-muted">{{t.milestones.length}} milestones<span v-if="t.milestones.some(m=>m.snapshot?.generatedAt)"> · Saved {{new Date(t.milestones.map(m=>m.snapshot?.generatedAt||'').filter(Boolean).sort()[0]).toLocaleString()}}</span></small></article></div>
+ <div class="rt-health"><span><b>{{metrics(t).open}}</b> remaining</span><span><b>{{metrics(t).needsPlan}}</b> need plans</span><span><b>{{metrics(t).validated}}</b> validated</span></div><footer class="rt-card-footer"><button @click="openTrackerQueue(t)">Open work →</button><button :disabled="trackerBusy||!!draft||(!t.milestones.length&&!t.issues?.length)" @click="changeTracker('refresh',t)">{{trackerAction===`refresh:${t.id}`?'Refreshing…':'Refresh issues'}}</button></footer><small class="rt-muted">{{t.milestones.length}} milestones<span v-if="t.milestones.some(m=>m.snapshot?.generatedAt)"> · Saved {{new Date(t.milestones.map(m=>m.snapshot?.generatedAt||'').filter(Boolean).sort()[0]).toLocaleString()}}</span></small></article></div>
 </section>
 </template>
 <style scoped>

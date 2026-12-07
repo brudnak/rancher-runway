@@ -12,7 +12,7 @@ const {compileScript, parse} = await import('@vue/compiler-sfc');
 const hook = registerHooks({load(url, context, next) {
   if (!url.endsWith('.vue')) return next(url, context);
   let source = 'export default {render: () => null}';
-  if (url.endsWith('/ReleaseTrackers.vue')) {
+  if (url.endsWith('/ReleaseTrackers.vue') || url.endsWith('/TrackerWorkQueue.vue') || url.endsWith('/AddIssueToTracker.vue')) {
     const {descriptor} = parse(readFileSync(new URL(url), 'utf8'));
     source = compileScript(descriptor, {id:'release-trackers', inlineTemplate:true}).content;
   }
@@ -21,7 +21,10 @@ const hook = registerHooks({load(url, context, next) {
 window.setInterval = () => 0;
 window.location = new URL('http://runway.test/');
 const {default:ReleaseTrackers} = await import('./ReleaseTrackers.vue');
-const {createApp, nextTick} = await import('vue');
+const {default:AddIssueToTracker} = await import('./AddIssueToTracker.vue');
+const {default:TrackerWorkQueue} = await import('./TrackerWorkQueue.vue');
+const {changeTracker, loadTrackers, trackerBusy, trackerAction, selectedTracker} = await import('./release-trackers-store.mjs');
+const {createApp, h, nextTick} = await import('vue');
 hook.deregister();
 
 const tracker = {
@@ -64,3 +67,206 @@ for (const [view, compact, alternate] of [
     assert.equal(host.querySelector('.rt-editor legend').textContent, 'Edit release tracker');
   });
 }
+
+function mount(t, component, props) {
+  const host = document.createElement('div');
+  document.body.append(host);
+  const app = createApp(component, props);
+  app.mount(host);
+  t.after(() => {app.unmount(); host.remove();});
+  return host;
+}
+
+const button = (host, label) => [...host.querySelectorAll('button')].find(el => el.textContent.trim() === label);
+const submit = host => host.querySelector('.rt-editor').dispatchEvent(new window.Event('submit'));
+
+test('a conflicting save preserves the draft and cannot overwrite or delete the changed tracker after reload', async t => {
+  let saved = {...tracker, notes:'Initial notes'};
+  let revision = 'one';
+  const writes = [];
+  globalThis.fetch = async (path, options) => {
+    if (path === '/api/issue-packages') return Response.json({packages:[]});
+    if (options.method === 'POST') {
+      const body = JSON.parse(options.body);
+      writes.push(body);
+      if (body.revision !== revision) return new Response('Trackers changed; reload before saving.', {status:409});
+      saved = body.tracker;
+    }
+    return Response.json({trackers:[saved], revision});
+  };
+  const host = mount(t, ReleaseTrackers);
+  await setImmediate();
+  button(host, 'Edit').click();
+  await nextTick();
+  const notes = host.querySelector('textarea[placeholder^="Release context"]');
+  notes.value = 'My unsaved work';
+  notes.dispatchEvent(new window.Event('input'));
+
+  saved = {...tracker, notes:'Newer notes from another window'};
+  revision = 'two';
+  submit(host);
+  await setImmediate();
+  assert.equal(writes[0].revision, 'one');
+  assert.match(host.querySelector('[role=alert]').textContent, /changed/i);
+  assert.equal(notes.value, 'My unsaved work');
+
+  button(host, 'Reload saved trackers').click();
+  await setImmediate();
+  assert.equal(button(host, 'Save & load release issues').disabled, true);
+  assert.equal(button(host, 'Delete tracker').disabled, true);
+  assert.match(host.querySelector('.rt-editor [role=alert]').textContent, /Your edits are still here/);
+  submit(host);
+  await setImmediate();
+  assert.equal(writes.length, 1);
+  assert.equal(saved.notes, 'Newer notes from another window');
+  assert.equal(notes.value, 'My unsaved work');
+
+  button(host, 'Cancel').click();
+  await nextTick();
+  button(host, 'Edit').click();
+  await nextTick();
+  assert.equal(host.querySelector('textarea[placeholder^="Release context"]').value, 'Newer notes from another window');
+  assert.equal(button(host, 'Save & load release issues').disabled, false);
+});
+
+test('reloading an unrelated tracker change keeps the original draft editable', async t => {
+  let revision = 'one', extra = [];
+  const writes = [];
+  globalThis.fetch = async (path, options) => {
+    if (path === '/api/issue-packages') return Response.json({packages:[]});
+    if (options.method === 'POST') writes.push(JSON.parse(options.body));
+    return Response.json({trackers:[tracker, ...extra], revision});
+  };
+  const host = mount(t, ReleaseTrackers);
+  await setImmediate();
+  button(host, 'Edit').click();
+  await nextTick();
+  extra = [{...tracker, id:'other', name:'Other release'}];
+  revision = 'two';
+  button(host, 'Reload saved trackers').click();
+  await setImmediate();
+  assert.equal(button(host, 'Save & load release issues').disabled, false);
+  submit(host);
+  await setImmediate();
+  assert.equal(writes[0].revision, 'two');
+  assert.equal(host.querySelector('.rt-editor'), null);
+});
+
+test('two tracker actions waiting on the same load make a single write', async () => {
+  const writes = [];
+  const deferred = Promise.withResolvers();
+  globalThis.fetch = async (path, options) => {
+    if (path === '/api/issue-packages') return Response.json({packages:[]});
+    if (options.method !== 'POST') return deferred.promise;
+    writes.push(JSON.parse(options.body));
+    return Response.json({revision:'three', trackers:[tracker]});
+  };
+  const loading = loadTrackers();
+  const first = changeTracker('refresh', tracker);
+  const second = changeTracker('refresh', tracker);
+  assert.equal(trackerBusy.value, true);
+  assert.equal(trackerAction.value, 'refresh:release-1');
+  assert.equal(await second, false);
+  deferred.resolve(Response.json({revision:'two', trackers:[tracker]}));
+  await loading;
+  assert.equal(await first, true);
+  assert.deepEqual(writes.map(write => [write.action, write.revision]), [['refresh', 'two']]);
+  assert.equal(trackerBusy.value, false);
+});
+
+test('Home milestone and whole-release links reopen the group and scope the correct queue', async t => {
+  function link(number) {
+    return {
+      config:{repo:'rancher/rancher', milestone:number},
+      snapshot:{milestone:{title:'Milestone '+number}, issues:[{
+        number, state:'open', title:'Issue '+number, html_url:'https://github.com/rancher/rancher/issues/'+number,
+      }]},
+    };
+  }
+  const first = {...tracker, id:'first', name:'First release', milestones:[link(1),link(2)]};
+  const second = {...tracker, id:'second', name:'Second release', milestones:[link(3)]};
+  globalThis.fetch = async () => Response.json({revision:'one', trackers:[first, second]});
+  const home = mount(t, ReleaseTrackers);
+  await setImmediate();
+  button(home, 'Milestone 2').click();
+  const work = mount(t, {render:() => h(ReleaseTrackers, {compact:true}, {
+    tracker:({tracker}) => h(TrackerWorkQueue, {tracker}),
+  })});
+  await setImmediate();
+  const group = work.querySelector('.rt-group');
+  const issues = () => [...group.querySelectorAll('.mw-issue-title')].map(el => el.textContent);
+  assert.deepEqual(issues(), ['Issue 2']);
+
+  button(group, 'All release lines').click();
+  await nextTick();
+  button(home, 'Milestone 2').click();
+  await nextTick();
+  assert.deepEqual(issues(), ['Issue 2']);
+
+  group.querySelector('.rt-expand').click();
+  await nextTick();
+  assert.equal(group.querySelector('.mw-issue-title'), null);
+  button(home, 'Open work →').click();
+  await nextTick();
+  assert.equal(group.querySelector('.rt-expand').getAttribute('aria-expanded'), 'true');
+  assert.deepEqual(issues(), ['Issue 1', 'Issue 2']);
+
+  button(home, 'Milestone 3').click();
+  await nextTick();
+  assert.deepEqual(issues(), ['Issue 1', 'Issue 2']);
+  assert.equal(work.querySelectorAll('.rt-group')[1].querySelector('.mw-issue-title').textContent, 'Issue 3');
+});
+
+test('direct links also show archived queues while normal selection clears on archive or deletion', async t => {
+  let saved = {...tracker, milestones:[{
+    config:{repo:'rancher/rancher', milestone:5}, snapshot:{milestone:{title:'Archived line'}, issues:[]},
+  }]};
+  globalThis.fetch = async () => Response.json({revision:'one', trackers:saved ? [saved] : []});
+  const home = mount(t, ReleaseTrackers);
+  await setImmediate();
+  selectedTracker.value = saved.id;
+  saved = {...saved, archived:true};
+  await loadTrackers();
+  assert.equal(selectedTracker.value, '');
+
+  const archived = home.querySelector('.rt-heading input[type=checkbox]');
+  archived.checked = true;
+  archived.dispatchEvent(new window.Event('change'));
+  await nextTick();
+  button(home, 'Open work →').click();
+  await loadTrackers();
+  assert.equal(selectedTracker.value, saved.id);
+  const work = mount(t, {render:() => h(ReleaseTrackers, {compact:true}, {
+    tracker:({tracker}) => h(TrackerWorkQueue, {tracker}),
+  })});
+  await setImmediate();
+  assert.equal(work.querySelector('.rt-expand').getAttribute('aria-expanded'), 'true');
+  assert.equal(work.querySelector('.rt-group .mw-release-radar h2') !== null, true);
+
+  selectedTracker.value = saved.id;
+  saved = null;
+  await loadTrackers();
+  assert.equal(selectedTracker.value, '');
+  assert.equal(work.querySelector('.rt-group'), null);
+});
+
+test('an individually added issue stays visible when returning to a previously filtered tracker', async t => {
+  const issue = {number:42, state:'open', title:'Individually added', html_url:'https://github.com/rancher/rancher/issues/42'};
+  const linked = {number:1, state:'open', title:'Linked issue', html_url:'https://github.com/rancher/rancher/issues/1'};
+  const release = {...tracker, milestones:[{
+    config:{repo:'rancher/rancher', milestone:1}, snapshot:{milestone:{title:'Release line'}, issues:[linked]},
+  }], issues:[{repo:'rancher/rancher', number:42, snapshot:issue}]};
+  globalThis.fetch = async () => Response.json({revision:'one', trackers:[release]});
+  const home = mount(t, ReleaseTrackers);
+  await setImmediate();
+  button(home, 'Release line').click();
+  const queue = mount(t, TrackerWorkQueue, {tracker:release});
+  assert.deepEqual([...queue.querySelectorAll('.mw-issue-title')].map(el => el.textContent), ['Linked issue']);
+
+  const add = mount(t, AddIssueToTracker, {issue:{url:issue.html_url, title:issue.title, number:42}});
+  button(add, 'Add to release tracker').click();
+  await setImmediate();
+  button(add, 'View in My Work →').click();
+  await nextTick();
+  assert.deepEqual([...queue.querySelectorAll('.mw-issue-title')].map(el => el.textContent), ['Individually added', 'Linked issue']);
+});

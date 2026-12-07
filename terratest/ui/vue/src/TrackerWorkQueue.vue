@@ -8,7 +8,7 @@ import Icon from './HelmLabIcon.vue';
 import IssueReadiness from './IssueReadiness.vue';
 import {useAssistantIssue} from './assistant-issue-context.mjs';
 import DailyReadinessPanel from './DailyReadinessPanel.vue';
-import {changeTracker,trackerBusy,trackerError,selectedTracker} from './release-trackers-store.mjs';
+import {changeTracker,trackerBusy,trackerError,selectedTracker,trackerQueueIntent} from './release-trackers-store.mjs';
 import {pullMyWork} from './my-work-store.mjs';
 import {dailyReadiness,changeDailyReadiness,dailyReadinessBusy} from './daily-readiness-store.mjs';
 import {trackerIssues,sameWorkScope,milestoneKey} from './release-trackers.mjs';
@@ -24,6 +24,11 @@ const milestoneCounts=computed(()=>props.tracker?.milestones.map(m=>({...m,count
 const scanConfig=computed(()=>props.tracker?(props.tracker.milestones.find(m=>milestoneKey(m.config)===milestone.value)|| (props.tracker.milestones.length===1?props.tracker.milestones[0]:null))?.config:props.snapshot?.config);
 async function scan(){if(!scanConfig.value)return;scanning.value=true;scanError.value='';try{await pullMyWork(scanConfig.value);await changeDailyReadiness('scan');}catch(e){scanError.value=e.message;}finally{scanning.value=false;}}
 const filter=ref('open'),query=ref(''),inspected=ref(''),milestone=ref('');
+watch([trackerQueueIntent, () => props.tracker?.id], ([intent, id]) => {
+ if (!intent || intent.trackerId !== id) return;
+ milestone.value = props.tracker.milestones.some(link => milestoneKey(link.config) === intent.milestone) ? intent.milestone : '';
+ trackerQueueIntent.value = null;
+}, {immediate:true});
 const rows=computed(()=>myWorkRows(props.tracker?{issues:trackerIssues([props.tracker],props.tracker.id,milestone.value)}:props.snapshot,issuePackageSummaries.value));
 const metrics=computed(()=>myWorkMetrics(rows.value)),visible=computed(()=>filterMyWork(rows.value,filter.value,query.value).filter(row=>{const ownership=issueOwnership(row.issue,team.value,me.value);return ownerFilter.value==='all'||(ownerFilter.value==='mine'?ownership.mine:ownership.group===ownerFilter.value);}));
 const ownershipCards=computed(()=>[{id:'all',label:'All issues'},{id:'mine',label:'Assigned to you'},{id:'team',label:'Assigned to your team'},{id:'unassigned',label:'Unassigned'},{id:'outside',label:'Outside your team'}].map(card=>({...card,count:rows.value.filter(row=>{const owner=issueOwnership(row.issue,team.value,me.value);return card.id==='all'||(card.id==='mine'?owner.mine:owner.group===card.id);}).length})));
