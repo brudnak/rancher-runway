@@ -162,5 +162,5 @@ func (p *localControlPanel) handleAgentConnection(w http.ResponseWriter, r *http
 	for name := range clients {
 		configured[name] = agentClientConfigured(name, userDir, launch)
 	}
-	writeJSON(w, map[string]any{"command": launch.Command, "args": launch.Args, "clients": clients, "configuredClients": configured})
+	writeJSON(w, map[string]any{"command": launch.Command, "args": launch.Args, "registrationName": buildinfo.MCPRegistrationName, "clients": clients, "configuredClients": configured})
 }

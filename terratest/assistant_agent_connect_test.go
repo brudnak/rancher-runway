@@ -37,6 +37,7 @@ func TestAgentRegistrationHTTP(t *testing.T) {
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("RUNWAY_CLIENT_FIXTURE", root)
+	t.Setenv("EXPECTED_MCP_ALIAS", buildinfo.MCPRegistrationName)
 	t.Setenv("CODEX_HOME", filepath.Join(root, "codex-profile"))
 	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(root, "claude-profile"))
 	t.Setenv("TMPDIR", root)
@@ -48,10 +49,10 @@ func TestAgentRegistrationHTTP(t *testing.T) {
 	}
 	write(filepath.Join(bin, "codex"), []byte(`#!/bin/sh
 case "$*" in
-  'mcp get runway --json')
+  "mcp get $EXPECTED_MCP_ALIAS --json")
     if test -f "$RUNWAY_CLIENT_FIXTURE/broken"; then printf '%s\n' 'private-config-sentinel' >&2; exit 2; fi
-    if test -f "$CODEX_HOME/entry"; then cat "$CODEX_HOME/entry"; else printf "%s\n" "Error: No MCP server named 'runway' found." >&2; exit 1; fi ;;
-  'mcp add runway -- '*)
+    if test -f "$CODEX_HOME/entry"; then cat "$CODEX_HOME/entry"; else printf "%s\n" "Error: No MCP server named '$EXPECTED_MCP_ALIAS' found." >&2; exit 1; fi ;;
+  "mcp add $EXPECTED_MCP_ALIAS -- "*)
     printf '%s\n' "$@" >> "$RUNWAY_CLIENT_FIXTURE/codex-log"
     pwd > "$RUNWAY_CLIENT_FIXTURE/cwd"
     cp "$RUNWAY_CLIENT_FIXTURE/codex-entry" "$CODEX_HOME/entry";;
@@ -60,8 +61,8 @@ esac
 `))
 	write(filepath.Join(bin, "claude"), []byte(`#!/bin/sh
 case "$*" in
-  'mcp add --scope user --transport stdio runway -- '*)
-    if test -f "$CLAUDE_CONFIG_DIR/.claude.json"; then echo 'MCP server runway already exists in user config' >&2; exit 1; fi
+  "mcp add --scope user --transport stdio $EXPECTED_MCP_ALIAS -- "*)
+    if test -f "$CLAUDE_CONFIG_DIR/.claude.json"; then echo "MCP server $EXPECTED_MCP_ALIAS already exists in user config" >&2; exit 1; fi
     printf '%s\n' "$@" >> "$RUNWAY_CLIENT_FIXTURE/claude-log"
     cp "$RUNWAY_CLIENT_FIXTURE/claude-entry" "$CLAUDE_CONFIG_DIR/.claude.json";;
   *) printf '%s\n' 'unexpected command' >> "$RUNWAY_CLIENT_FIXTURE/unexpected"; exit 3 ;;
@@ -70,8 +71,11 @@ esac
 	p := &localControlPanel{repoRoot: filepath.Join(root, "space and 'quotes'"), token: "private"}
 	h := p.handler()
 	rec := agentRegistrationRequest(h, p.token, http.MethodGet, "")
-	var launch localtools.MCPCommand
-	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &launch) != nil || launch.Command == "" {
+	var launch struct {
+		localtools.MCPCommand
+		RegistrationName string
+	}
+	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &launch) != nil || launch.Command == "" || launch.RegistrationName != buildinfo.MCPRegistrationName {
 		t.Fatalf("could not load launcher: %s", rec.Body.String())
 	}
 	if rec := agentRegistrationRequest(h, "", http.MethodPost, `{"client":"codex"}`); rec.Code != 401 {
@@ -83,8 +87,8 @@ esac
 		}
 	}
 	transport := agentRow{"type": "stdio", "command": launch.Command, "args": launch.Args}
-	codex, _ := json.Marshal(agentRow{"name": "runway", "enabled": true, "transport": transport})
-	claude, _ := json.Marshal(agentRow{"mcpServers": agentRow{"runway": transport}})
+	codex, _ := json.Marshal(agentRow{"name": buildinfo.MCPRegistrationName, "enabled": true, "transport": transport})
+	claude, _ := json.Marshal(agentRow{"mcpServers": agentRow{buildinfo.MCPRegistrationName: transport}})
 	write(filepath.Join(root, "codex-entry"), codex)
 	write(filepath.Join(root, "claude-entry"), claude)
 	for _, client := range []string{"codex", "claude"} {
@@ -113,13 +117,13 @@ esac
 		if seen["connected"] != 1 || seen["already_connected"] != 1 {
 			t.Fatalf("%s concurrent registration = %#v", client, seen)
 		}
-		flags := []string{"mcp", "add", "runway", "--"}
+		flags := []string{"mcp", "add", buildinfo.MCPRegistrationName, "--"}
 		path := filepath.Join(os.Getenv("CODEX_HOME"), "entry")
-		conflict := []byte(`{"name":"runway","enabled":true,"transport":{"type":"stdio","command":"private-config-sentinel"}}`)
+		conflict := []byte(`{"name":"` + buildinfo.MCPRegistrationName + `","enabled":true,"transport":{"type":"stdio","command":"private-config-sentinel"}}`)
 		if client == "claude" {
-			flags = []string{"mcp", "add", "--scope", "user", "--transport", "stdio", "runway", "--"}
+			flags = []string{"mcp", "add", "--scope", "user", "--transport", "stdio", buildinfo.MCPRegistrationName, "--"}
 			path = filepath.Join(os.Getenv("CLAUDE_CONFIG_DIR"), ".claude.json")
-			conflict = []byte(`{"mcpServers":{"runway":{"type":"http","url":"private-config-sentinel"}}}`)
+			conflict = []byte(`{"mcpServers":{"` + buildinfo.MCPRegistrationName + `":{"type":"http","url":"private-config-sentinel"}}}`)
 		}
 		log, err := os.ReadFile(filepath.Join(root, client+"-log"))
 		if err != nil {
@@ -209,6 +213,12 @@ func TestConnectCodexMigratesGeneratedBuildEntry(t *testing.T) {
 		}
 	}
 	save(config)
+	if buildinfo.MCPRegistrationName != "runway" {
+		if agentClientConfigured("codex", profile, localtools.MCPCommand{Command: build, Args: args}) || canMigrateCodexRunway(profile, entry, launch) {
+			t.Fatal("preview selected or migrated the production registration")
+		}
+		return
+	}
 	if !agentClientConfigured("codex", profile, localtools.MCPCommand{Command: build, Args: args}) {
 		t.Fatal("existing Codex launcher should appear as configured")
 	}
@@ -251,5 +261,44 @@ func TestConnectCodexMigratesGeneratedBuildEntry(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestAgentRegistrationReadsOnlyItsOwnName(t *testing.T) {
+	const releaseCommand = "/Applications/Rancher Runway.app/Contents/MacOS/Rancher Runway"
+	const previewCommand = "/Applications/Rancher Runway Preview.app/Contents/MacOS/Rancher Runway"
+	for _, client := range []string{"codex", "claude"} {
+		t.Run(client, func(t *testing.T) {
+			profile := t.TempDir()
+			t.Setenv("CLAUDE_CONFIG_DIR", profile)
+			t.Setenv("CODEX_HOME", profile)
+			_, file := agentProfilePaths(client, profile)
+			raw := "[mcp_servers.runway]\ncommand = '" + releaseCommand + "'\nargs=['mcp']\n[mcp_servers.runway-preview]\ncommand='" + previewCommand + "'\nargs=['mcp']\n[mcp_servers.another]\nargs = { region = 27 }\n"
+			if client == "claude" {
+				entries := map[string]any{
+					"runway":         agentClientEntry{Type: "stdio", Command: releaseCommand, Args: []string{"mcp"}},
+					"runway-preview": agentClientEntry{Type: "stdio", Command: previewCommand, Args: []string{"mcp"}},
+					"another":        map[string]any{"args": map[string]int{"region": 27}},
+				}
+				data, err := json.Marshal(agentRow{"mcpServers": entries})
+				if err != nil {
+					t.Fatal(err)
+				}
+				raw = string(data)
+			}
+			target := filepath.Join(profile, "linked settings")
+			if err := os.WriteFile(target, []byte(raw), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(target, file); err != nil {
+				t.Skipf("cannot create profile symlink: %v", err)
+			}
+			for alias, command := range map[string]string{"runway": releaseCommand, "runway-preview": previewCommand} {
+				got := agentClientConfigured(client, profile, localtools.MCPCommand{Command: command, Args: []string{"mcp"}})
+				if got != (alias == buildinfo.MCPRegistrationName) {
+					t.Fatalf("server %q configured = %v", alias, got)
+				}
+			}
+		})
 	}
 }

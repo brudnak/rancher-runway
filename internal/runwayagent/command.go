@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"sync"
 
+	"github.com/brudnak/ha-rancher-rke2/internal/buildinfo"
 	"github.com/brudnak/ha-rancher-rke2/internal/localtools"
 	"github.com/brudnak/ha-rancher-rke2/internal/runwaymcp"
 	panel "github.com/brudnak/ha-rancher-rke2/terratest"
@@ -87,7 +88,7 @@ func Run(args []string, resolve func(string) (string, error), in io.Reader, out 
 			entry := localtools.MCPServerCommand(executable, workspace, appDefault)
 			encoder := json.NewEncoder(out)
 			encoder.SetIndent("", "  ")
-			return encoder.Encode(map[string]any{"mcpServers": map[string]any{"runway": entry}})
+			return encoder.Encode(map[string]any{"mcpServers": map[string]any{buildinfo.MCPRegistrationName: entry}})
 		}
 		if fs.NArg() != 0 {
 			return errors.New("usage: mcp [-repo directory] [config]")

@@ -123,6 +123,37 @@ test('the toolbar opens a single keyboard-accessible connection panel with clien
   assert.equal(host.querySelector('#runway-ai-connection'), null);
 });
 
+test('preview setup commands, JSON entries and starter prompts use the preview server name', async t => {
+  const alias = 'runway-preview';
+  const clients = {codex:'/bin/codex', claude:'/bin/claude'};
+  const {host, copies} = await mount(t, () => Response.json({...configuration, registrationName:alias, clients}));
+  for (const [id, expected] of [
+    ['codex', '/bin/codex mcp add runway-preview -- '],
+    ['claude', '/bin/claude mcp add --scope user --transport stdio runway-preview -- '],
+  ]) {
+    await choose(host, '#runway-ai-client', id);
+    assert.equal(host.querySelector('#ai-register-help code').textContent, alias);
+    button(host, 'Manual setup').click();
+    await flush();
+    button(host, 'Copy command').click();
+    await flush();
+    assert.ok(copies.at(-1).startsWith(expected));
+  }
+  for (const [id, expected] of [
+    ['vscode', {servers:{[alias]:{type:'stdio', ...configuration}}}],
+    ['other', {mcpServers:{[alias]:configuration}}],
+  ]) {
+    await choose(host, '#runway-ai-client', id);
+    assert.match(host.querySelector('#ai-manual-setup p').textContent, /runway-preview/);
+    button(host, 'Copy configuration').click();
+    await flush();
+    assert.deepEqual(JSON.parse(copies.at(-1)), expected);
+  }
+  button(host, 'Copy prompt').click();
+  await flush();
+  assert.match(copies.at(-1), /^Use the runway-preview MCP server to show which workspace/);
+});
+
 test('the toolbar only reports local AI readiness when the workspace provides a launcher', async t => {
   localMCPReady.value = false;
   t.after(() => { localMCPReady.value = true; });
@@ -186,6 +217,9 @@ test('an already matching connection is acknowledged, and a conflict offers sett
   await flush();
   assert.match(host.querySelector('[role=alert]').textContent, /another workspace/);
   assert.match(host.querySelector('#ai-manual-setup').textContent, /different name/);
+  button(host, 'Copy prompt').click();
+  await flush();
+  assert.match(copies.at(-1), /^Use the MCP server connected to this Runway workspace to /);
   assert.equal(button(host, 'Copy command'), undefined);
   button(host, 'Copy configuration').click();
   await flush();
@@ -233,11 +267,14 @@ test('the selected issue provides a scoped prompt and clears when leaving its wo
 
 test('retry recovers from unavailable settings and clipboard fallback keeps the exact command visible', async t => {
   let attempts = 0;
-  const {host} = await mount(t, () => {
+  const {host, copies} = await mount(t, () => {
     if (++attempts === 1) throw new Error('endpoint unavailable');
     return Response.json(configuration);
   });
   assert.match(host.querySelector('[role=alert]').textContent, /Try again/);
+  button(host, 'Copy prompt').click();
+  await flush();
+  assert.match(copies.at(-1), /^Use the MCP server connected to this Runway workspace to /);
   button(host, 'Try again').click();
   await flush();
   assert.equal(attempts, 2);

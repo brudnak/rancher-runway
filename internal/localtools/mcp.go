@@ -62,7 +62,12 @@ func MCPServerCommand(executable, root string, useAppWorkspace bool) MCPCommand 
 				goBin = path
 			}
 		}
-		return MCPCommand{goBin, append([]string{"-C", checkout, "run", "./cmd/rancher-runway"}, args...)}
+		goArgs := []string{"-C", checkout, "run"}
+		if buildinfo.MCPRegistrationName == "runway-preview" {
+			goArgs = append(goArgs, "-tags", "runway_preview")
+		}
+		goArgs = append(goArgs, "./cmd/rancher-runway")
+		return MCPCommand{goBin, append(goArgs, args...)}
 	}
 	return MCPCommand{executable, args}
 }

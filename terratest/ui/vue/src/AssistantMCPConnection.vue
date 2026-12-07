@@ -24,6 +24,7 @@ function preferredClient() {
 const initialClient = preferredClient();
 const client = ref(initialClient || 'codex');
 const connection = ref(null);
+const registrationName = computed(() => connection.value?.registrationName || 'runway');
 const loading = ref(false);
 const error = ref('');
 const feedback = ref('');
@@ -36,16 +37,23 @@ const examples = computed(() => [
   ...(issue.value ? [{
     id: 'issue',
     label: 'This issue',
-    prompt: 'Use Runway to find an environment with the fix for ' + issue.value.url + '. Show me the build evidence.',
+    task: 'find an environment with the fix for ' + issue.value.url + '. Show me the build evidence.',
   }] : []),
-  {id:'connection', label:'Workspace overview', prompt:'Use Runway to show which workspace and version this chat uses, any active local operations, and my saved AWS cost estimates. Summarize how to review AWS and Linode cleanup and find issues ready to test.'},
-  {id:'work', label:'My assigned work', prompt:'Use Runway to check what’s assigned to me and which fix I can test next.'},
-  {id:'aws', label:'AWS cleanup', prompt:'Use Runway to list my AWS cleanup candidates and show me where to review them.'},
-  {id:'linode', label:'Linode cleanup', prompt:'Use Runway to show my Linode resources and how to review one for cleanup.'},
-  {id:'costs', label:'Saved AWS spend', prompt:'Use Runway to show my saved AWS cleanup cost estimates for this month and all time.'},
-  {id:'head', label:'Latest Rancher head', prompt:'Use Runway to prepare the latest unversioned Rancher head. Show me the target and pinned images for approval.'},
+  {id:'connection', label:'Workspace overview', task:'show which workspace and version this chat uses, any active local operations, and my saved AWS cost estimates. Summarize how to review AWS and Linode cleanup and find issues ready to test.'},
+  {id:'work', label:'My assigned work', task:'check what’s assigned to me and which fix I can test next.'},
+  {id:'aws', label:'AWS cleanup', task:'list my AWS cleanup candidates and show me where to review them.'},
+  {id:'linode', label:'Linode cleanup', task:'show my Linode resources and how to review one for cleanup.'},
+  {id:'costs', label:'Saved AWS spend', task:'show my saved AWS cleanup cost estimates for this month and all time.'},
+  {id:'head', label:'Latest Rancher head', task:'prepare the latest unversioned Rancher head. Show me the target and pinned images for approval.'},
 ]);
 const activeExample = computed(() => examples.value.find(item => item.id === example.value) || examples.value[0]);
+const activePrompt = computed(() => {
+  if (!connection.value || conflict.value) {
+    return `Use the MCP server connected to this Runway workspace to ${activeExample.value.task}`;
+  }
+  const server = registrationName.value === 'runway' ? 'Runway' : `the ${registrationName.value} MCP server`;
+  return `Use ${server} to ${activeExample.value.task}`;
+});
 const useCommand = computed(() => client.value === 'codex' || client.value === 'claude');
 const installedClient = computed(() => {
   if (!useCommand.value) return '';
@@ -59,8 +67,8 @@ const copyLabel = computed(() => useCommand.value && !conflict.value ? 'command'
 const instructions = computed(() => {
   if (conflict.value) return 'To keep the existing connection, add these server settings under a different name in your client.';
   if (useCommand.value) return 'Run this command once in Terminal, then open a new session in your client.';
-  if (client.value === 'vscode') return 'Add the runway entry to the servers object in your VS Code mcp.json, then start the server.';
-  return 'Add the runway entry to mcpServers in your client’s settings, then reload its MCP servers.';
+  if (client.value === 'vscode') return `Add the ${registrationName.value} entry to the servers object in your VS Code mcp.json, then start the server.`;
+  return `Add the ${registrationName.value} entry to mcpServers in your client’s settings, then reload its MCP servers.`;
 });
 function shellArgument(value) {
   return /^[a-z0-9_./:=+-]+$/i.test(value) ? value : "'" + value.replaceAll("'", "'\\''") + "'";
@@ -71,11 +79,11 @@ const config = computed(() => {
   if (conflict.value) return JSON.stringify({command, args}, null, 2);
   if (useCommand.value) {
     const binary = installedClient.value || client.value;
-    const registration = client.value === 'codex' ? ['mcp', 'add', 'runway', '--'] : ['mcp', 'add', '--scope', 'user', '--transport', 'stdio', 'runway', '--'];
+    const registration = client.value === 'codex' ? ['mcp', 'add', registrationName.value, '--'] : ['mcp', 'add', '--scope', 'user', '--transport', 'stdio', registrationName.value, '--'];
     return [binary, ...registration, command, ...args].map(shellArgument).join(' ');
   }
-  if (client.value === 'vscode') return JSON.stringify({servers:{runway:{type:'stdio',command,args}}}, null, 2);
-  return JSON.stringify({mcpServers:{runway:{command,args}}}, null, 2);
+  if (client.value === 'vscode') return JSON.stringify({servers:{[registrationName.value]:{type:'stdio',command,args}}}, null, 2);
+  return JSON.stringify({mcpServers:{[registrationName.value]:{command,args}}}, null, 2);
 });
 watch(client, selected => {
   feedback.value = '';
@@ -160,7 +168,7 @@ async function copy(text, label) {
     <p v-else-if="loading" role="status">Reading workspace settings…</p>
     <template v-else-if="config">
       <template v-if="installedClient">
-        <p v-if="!registered" id="ai-register-help">Add this workspace as the local MCP server named <code>runway</code> in your {{clients[client]}} user settings.</p>
+        <p v-if="!registered" id="ai-register-help">Add this workspace as the local MCP server named <code>{{registrationName}}</code> in your {{clients[client]}} user settings.</p>
         <button type="button" class="ai-copy ai-primary" :aria-describedby="registered ? undefined : 'ai-register-help'" :aria-busy="registering"
           :disabled="registering || registered || conflict" @click="registerClient">
           <Icon :name="registered ? 'check' : 'plug'"/>
@@ -185,8 +193,8 @@ async function copy(text, label) {
         <label for="runway-ai-example">Try in your AI</label>
         <select id="runway-ai-example" v-model="example"><option v-for="item in examples" :key="item.id" :value="item.id">{{item.label}}</option></select>
       </div>
-      <p class="ai-prompt">{{activeExample.prompt}}</p>
-      <button type="button" class="ai-copy" @click="copy(activeExample.prompt, 'Prompt')"><Icon name="copy"/>Copy prompt</button>
+      <p class="ai-prompt">{{activePrompt}}</p>
+      <button type="button" class="ai-copy" @click="copy(activePrompt, 'Prompt')"><Icon name="copy"/>Copy prompt</button>
     </div>
     <p v-if="feedback" role="status" class="ai-feedback">{{feedback}}</p>
   </section>

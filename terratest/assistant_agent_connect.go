@@ -15,11 +15,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/brudnak/ha-rancher-rke2/internal/buildinfo"
 	"github.com/brudnak/ha-rancher-rke2/internal/localtools"
 	"github.com/pelletier/go-toml/v2"
 )
 
-var errAgentNameTaken = errors.New("A different or customized server named runway already exists. Review that entry in your AI client's MCP settings.")
+var errAgentNameTaken = errors.New("A different or customized server named " + buildinfo.MCPRegistrationName + " already exists. Review that entry in your AI client's MCP settings.")
 var errAgentClientConfig = errors.New("Runway could not verify the client's MCP settings. Check the client configuration and try again.")
 
 func (p *localControlPanel) registerAgentClient(w http.ResponseWriter, r *http.Request) {
@@ -124,27 +125,41 @@ func agentClientConfigured(client, userDir string, launch localtools.MCPCommand)
 	if !filepath.IsAbs(file) {
 		return false
 	}
+	entry, ok := savedRegistration(client, file)
+	if entry.Type == "" {
+		entry.Type = "stdio"
+	}
+	return ok && entry.matches(launch)
+}
+
+// Other registrations may use different transports or client-specific schemas.
+func savedRegistration(client, file string) (agentClientEntry, bool) {
 	path, err := filepath.EvalSymlinks(file)
 	if err != nil {
-		return false
+		return agentClientEntry{}, false
 	}
 	raw, err := issuePackageReadBounded(path, 16<<20)
 	if err != nil {
-		return false
+		return agentClientEntry{}, false
 	}
 	var profile struct {
-		Servers struct{ Runway agentClientEntry } `toml:"mcp_servers" json:"mcpServers"`
+		Servers map[string]any `toml:"mcp_servers" json:"mcpServers"`
 	}
 	if client == "codex" {
 		err = toml.Unmarshal(raw, &profile)
 	} else {
 		err = json.Unmarshal(raw, &profile)
 	}
-	entry := profile.Servers.Runway
-	if entry.Type == "" {
-		entry.Type = "stdio"
+	settings, ok := profile.Servers[buildinfo.MCPRegistrationName].(map[string]any)
+	if err != nil || !ok {
+		return agentClientEntry{}, false
 	}
-	return err == nil && entry.matches(launch)
+	data, err := json.Marshal(settings)
+	var entry agentClientEntry
+	if err != nil || json.Unmarshal(data, &entry) != nil {
+		return agentClientEntry{}, false
+	}
+	return entry, true
 }
 
 func connectAgentClient(ctx context.Context, client, userDir, bin string, launch localtools.MCPCommand) (string, error) {
@@ -183,22 +198,13 @@ func connectAgentClient(ctx context.Context, client, userDir, bin string, launch
 	if client == "claude" {
 		// Claude's add is create-only. Its get/list commands can execute an
 		// existing entry for a health probe, so never use them for preflight.
-		args := []string{"mcp", "add", "--scope", "user", "--transport", "stdio", "runway", "--", launch.Command}
+		args := []string{"mcp", "add", "--scope", "user", "--transport", "stdio", buildinfo.MCPRegistrationName, "--", launch.Command}
 		_, _, addErr := run(append(args, launch.Args...)...)
-		file, err := os.Open(profileFile)
-		if err != nil {
+		entry, ok := savedRegistration(client, profileFile)
+		if !ok {
 			return "", errAgentClientConfig
 		}
-		defer file.Close()
-		var cfg struct {
-			Servers struct {
-				Runway *agentClientEntry `json:"runway"`
-			} `json:"mcpServers"`
-		}
-		if json.NewDecoder(io.LimitReader(file, 16<<20)).Decode(&cfg) != nil || cfg.Servers.Runway == nil {
-			return "", errAgentClientConfig
-		}
-		if !cfg.Servers.Runway.matches(launch) {
+		if !entry.matches(launch) {
 			return "", errAgentNameTaken
 		}
 		if addErr != nil {
@@ -209,9 +215,9 @@ func connectAgentClient(ctx context.Context, client, userDir, bin string, launch
 	// Codex add replaces the whole entry. Only migrate a plain Runway build
 	// entry when the user connects from the installed release.
 	check := func() (bool, error) {
-		out, diagnostic, err := run("mcp", "get", "runway", "--json")
+		out, diagnostic, err := run("mcp", "get", buildinfo.MCPRegistrationName, "--json")
 		if err != nil {
-			if diagnostic == "Error: No MCP server named 'runway' found." {
+			if diagnostic == "Error: No MCP server named '"+buildinfo.MCPRegistrationName+"' found." {
 				return false, nil
 			}
 			return false, errAgentClientConfig
@@ -221,7 +227,7 @@ func connectAgentClient(ctx context.Context, client, userDir, bin string, launch
 			Enabled   *bool
 			Transport agentClientEntry
 		}
-		if json.Unmarshal([]byte(out), &existing) != nil || existing.Name != "runway" || existing.Enabled == nil {
+		if json.Unmarshal([]byte(out), &existing) != nil || existing.Name != buildinfo.MCPRegistrationName || existing.Enabled == nil {
 			return false, errAgentClientConfig
 		}
 		if *existing.Enabled {
@@ -241,7 +247,7 @@ func connectAgentClient(ctx context.Context, client, userDir, bin string, launch
 	if exists {
 		return "already_connected", nil
 	}
-	args := []string{"mcp", "add", "runway", "--", launch.Command}
+	args := []string{"mcp", "add", buildinfo.MCPRegistrationName, "--", launch.Command}
 	if _, _, err = run(append(args, launch.Args...)...); err != nil {
 		return "", errAgentClientConfig
 	}
@@ -252,7 +258,7 @@ func connectAgentClient(ctx context.Context, client, userDir, bin string, launch
 }
 
 func canMigrateCodexRunway(profileDir string, entry agentClientEntry, launch localtools.MCPCommand) bool {
-	if !entry.plainStdio() || !localtools.IsPackagedMCPApp(launch.Command) {
+	if buildinfo.MCPRegistrationName != "runway" || !entry.plainStdio() || !localtools.IsPackagedMCPApp(launch.Command) {
 		return false
 	}
 	checkout, buildOutput := localtools.WailsBuildCheckout(entry.Command)
@@ -284,7 +290,7 @@ func canMigrateCodexRunway(profileDir string, entry agentClientEntry, launch loc
 	if err != nil || toml.Unmarshal(data, &profile) != nil {
 		return false
 	}
-	saved := profile.Servers["runway"]
+	saved := profile.Servers[buildinfo.MCPRegistrationName]
 	args, ok := saved["args"].([]any)
 	if !ok || len(saved) != 2 || saved["command"] != entry.Command || len(args) != len(entry.Args) {
 		return false
