@@ -12,13 +12,13 @@ func releaseObserved(t releaseTracker) map[string]issueRadarIssue {
 	for _, m := range t.Milestones {
 		if m.Snapshot != nil {
 			for _, issue := range m.Snapshot.Issues {
-				out[issue.URL] = issue
+				out[dailyIssueKey(issue.URL)] = issue
 			}
 		}
 	}
 	for _, i := range t.Issues {
 		if i.Snapshot != nil {
-			out[i.Snapshot.URL] = *i.Snapshot
+			out[dailyIssueKey(i.Snapshot.URL)] = *i.Snapshot
 		}
 	}
 	return out

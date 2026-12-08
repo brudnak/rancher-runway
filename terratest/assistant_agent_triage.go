@@ -61,7 +61,7 @@ func (p *localControlPanel) agentTriageMyWork(ctx context.Context, a agentArgs) 
 		scan["error"] = "The saved daily readiness scan could not be read."
 	}
 	if report != nil {
-		scan["scanId"], scan["status"], scan["scope"] = report.ID, report.Status, report.Config
+		scan["scanId"], scan["status"], scan["scope"] = report.ID, report.Status, report.agentScope()
 		if !report.StartedAt.IsZero() {
 			scan["startedAt"] = report.StartedAt
 		}

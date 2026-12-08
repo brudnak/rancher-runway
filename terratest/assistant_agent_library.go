@@ -45,6 +45,13 @@ func readAgentDailyReport() (*dailyReadinessReport, error) {
 	}
 	return state.Report, nil
 }
+func (r *dailyReadinessReport) agentScope() any {
+	if r.TrackerID != "" {
+		return agentRow{"trackerId": r.TrackerID, "name": r.Milestone}
+	}
+	return r.Config
+}
+
 func agentDailyReadiness(offset int) (any, error) {
 	r, err := readAgentDailyReport()
 	if err != nil {
@@ -61,7 +68,7 @@ func agentDailyReadiness(offset int) (any, error) {
 	out["available"] = true
 	out["scanId"] = r.ID
 	out["status"] = r.Status
-	out["scope"] = r.Config
+	out["scope"] = r.agentScope()
 	out["startedAt"] = r.StartedAt
 	out["finishedAt"] = r.FinishedAt
 	out["ready"] = r.Ready

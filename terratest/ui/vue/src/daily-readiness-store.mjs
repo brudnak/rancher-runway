@@ -22,12 +22,13 @@ async function request(payload){
  finally{if(ticket===sequence)poll();}
 }
 export const refreshDailyReadiness=()=>dailyReadinessBusy.value?Promise.resolve(null):request();
-export async function changeDailyReadiness(action,enabled){
+export async function changeDailyReadiness(action,options={}){
  if(dailyReadinessBusy.value)return;
  dailyReadinessBusy.value=true;
  try{
-  const result=await request({action,...(enabled===undefined?{}:{enabled}),timezone:Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC'});
-  if(result&&action==='settings'&&enabled)await request({action:'auto',timezone:Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC'});
+  const timezone=Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC';
+  const result=await request({action,...options,timezone});
+  if(result&&action==='settings'&&options.enabled)await request({action:'auto',timezone});
  }finally{dailyReadinessBusy.value=false;}
 }
 export async function wakeDailyReadiness(){

@@ -3,6 +3,7 @@ package test
 import (
 	"context"
 	"fmt"
+	"github.com/brudnak/ha-rancher-rke2/internal/cachelab"
 	"github.com/brudnak/ha-rancher-rke2/internal/prbuild"
 	"os"
 	"path/filepath"
@@ -207,5 +208,82 @@ func TestDailyReadinessSkipsQANoneAndRemovesNewlyExemptPlanCount(t *testing.T) {
 	r := waitReadinessDaily(t, s).Report
 	if r.Total != 1 || r.NeedsPlan != 0 || r.QAMissing != 0 || !r.Entries[0].QANone || len(r.Progress) != 1 {
 		t.Fatalf("incorrect exempt counts: %+v", r)
+	}
+}
+
+func TestDailyReadinessTrackerWithoutMyWork(t *testing.T) {
+	packages := packageTestService(t)
+	explicit := workIssue(1, "open")
+	explicit.URL = "https://github.com/SUSE/example/issues/1"
+	explicitOnly := workIssue(5, "open")
+	duplicate := explicit
+	duplicate.URL = "https://github.com/suse/example/issues/1"
+	exempt := workIssue(3, "open")
+	exempt.Labels = []struct {
+		Name string `json:"name"`
+	}{{Name: "QA/None"}}
+	first := workSnapshot(workIssue(1, "open"), workIssue(2, "closed"), duplicate)
+	second := workSnapshot(workIssue(4, "open"), exempt)
+	second.Config.Milestone, second.Milestone.Number = 20, 20
+	tracker := releaseTracker{
+		ID: cachelab.ID(), Name: "December release",
+		Milestones: []releaseMilestone{{Config: first.Config, Snapshot: &first}, {Config: second.Config, Snapshot: &second}},
+		Issues:     []releaseTrackedIssue{{Repo: "suse/example", Number: 1, Snapshot: &explicit}, {Repo: "rancher/rancher", Number: 5, Snapshot: &explicitOnly}},
+	}
+	lib, err := packages.saveReleaseTracker("initial", tracker, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var milestoneFetches atomic.Int32
+	s := readinessDailyFixture(t, packages.root, time.Now, &milestoneFetches)
+	s.scope, s.tracker = packages.myWork, packages.readinessTracker
+	s.state.LastAutoDay, s.state.LastAutoScope = "2026-11-30", first.Config
+	request := dailyReadinessRequest{Action: "scan", TrackerID: tracker.ID, Timezone: "UTC"}
+	if err = s.change(request); err != nil {
+		t.Fatal(err)
+	}
+	state := waitReadinessDaily(t, s)
+	report := state.Report
+	if report.TrackerID != tracker.ID || report.Milestone != tracker.Name || report.Status != "completed" || report.Checked != 4 || report.NeedsPlan != 3 {
+		t.Fatalf("incorrect tracker scan: %+v", report)
+	}
+	want := []string{workIssue(1, "open").URL, workIssue(4, "open").URL, explicitOnly.URL, explicit.URL}
+	if len(report.Entries) != len(want) {
+		t.Fatalf("got %d entries, want %d", len(report.Entries), len(want))
+	}
+	for i, entry := range report.Entries {
+		if entry.IssueURL != want[i] {
+			t.Fatalf("issue %d: got %s, want %s", i, entry.IssueURL, want[i])
+		}
+	}
+	if state.LastAutoDay != "2026-11-30" || state.LastAutoScope != first.Config || milestoneFetches.Load() != 0 {
+		t.Fatal("tracker scan modified the My Work scan schedule or refreshed its milestone")
+	}
+	if _, err = os.Stat(filepath.Join(packages.root, ".my-work.json")); !os.IsNotExist(err) {
+		t.Fatalf("tracker scan wrote the My Work snapshot: %v", err)
+	}
+	restored, err := newDailyReadinessService(packages.root)
+	if err != nil || restored.snapshot().Report.TrackerID != tracker.ID {
+		t.Fatalf("lost tracker identity after restart: %v", err)
+	}
+
+	request.TrackerID = "removed"
+	if err := s.change(request); err == nil {
+		t.Fatal("accepted a deleted tracker")
+	}
+	tracker.Archived = true
+	if _, err = packages.saveReleaseTracker(lib.Revision, tracker, false); err != nil {
+		t.Fatal(err)
+	}
+	request.TrackerID = tracker.ID
+	if err := s.change(request); err == nil {
+		t.Fatal("accepted an archived tracker")
+	}
+	request.Action = "auto"
+	if err := s.change(request); err == nil {
+		t.Fatal("accepted an automatic tracker scan")
+	}
+	if s.snapshot().Report.ID != report.ID {
+		t.Fatal("invalid request replaced saved observations")
 	}
 }

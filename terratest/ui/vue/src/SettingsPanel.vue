@@ -12,7 +12,7 @@
     <section class="mt-5 rounded-xl border border-emerald-200 bg-emerald-50 p-5 dark:border-emerald-500/25 dark:bg-emerald-500/10">
       <h3 class="text-base font-semibold">Daily issue readiness</h3>
       <p class="mt-2 text-sm leading-6">Check your milestone each day for fixes in builds, QA templates, and missing test cases. Your report appears in My Work.</p>
-      <label class="mt-4 flex items-center gap-3 text-sm font-semibold"><input type="checkbox" :checked="dailyReadiness.enabled" :disabled="dailyReadinessBusy" @change="changeDailyReadiness('settings',$event.target.checked)"/>Scan My Work automatically each day</label>
+      <label class="mt-4 flex items-center gap-3 text-sm font-semibold"><input type="checkbox" :checked="dailyReadiness.enabled" :disabled="dailyReadinessBusy" @change="changeDailyReadiness('settings',{enabled:$event.target.checked})"/>Scan My Work automatically each day</label>
       <p class="mt-3 text-xs leading-5">Off by default. Uses your local calendar day and signed-in GitHub access. Saved for this workspace. Checks up to 100 open issues per scan; runs while Runway’s local server is open.</p>
       <p v-if="dailyReadinessError" role="alert" class="mt-3 text-sm">{{dailyReadinessError}}</p>
       <button type="button" class="mt-3 text-sm underline" @click="setActivePanelTab('my-work')">View My Work report ↗</button>

@@ -2,15 +2,28 @@
 import {computed,nextTick,ref,watch} from 'vue';
 import {dailyReadiness as state,dailyReadinessError as error,dailyReadinessBusy as busy,changeDailyReadiness,refreshDailyReadiness} from './daily-readiness-store.mjs';
 import {dailyBuildGroups,dailyEntries,dailyScopeLabel} from './daily-readiness.mjs';
+import {sameWorkScope,trackerIssues} from './release-trackers.mjs';
 import {myWorkSnapshot,pullMyWork} from './my-work-store.mjs';
 import {activeTab,setActivePanelTab} from './store.js';
 import {openIssuePackage} from './issue-packages-store.mjs';
 import ReadinessProgress from './ReadinessProgress.vue';
 import ReadinessWorkflow from './ReadinessWorkflow.vue';
 import IssueReadiness from './IssueReadiness.vue';
-const props=defineProps({scopeConfig:Object});
+const props=defineProps({scopeConfig:Object,tracker:Object,archived:Boolean});
 const scanBusy=ref(false);
-async function scan(){scanBusy.value=true;try{if(props.scopeConfig)await pullMyWork(props.scopeConfig);await changeDailyReadiness('scan');}catch(e){error.value=e.message;}finally{scanBusy.value=false;}}
+async function scan() {
+ if (!canScan.value || running.value || busy.value || scanBusy.value) return;
+ scanBusy.value=true;
+ try {
+  if (props.tracker) {
+   await changeDailyReadiness('scan',{trackerId:props.tracker.id});
+  } else {
+   if (props.scopeConfig&&!sameWorkScope(props.scopeConfig,myWorkSnapshot.value?.config)) await pullMyWork(props.scopeConfig);
+   await changeDailyReadiness('scan');
+  }
+ } catch (e) { error.value=e.message; }
+ finally { scanBusy.value=false; }
+}
 const filter=ref('all'),limit=ref(20);
 const report=computed(()=>state.value.report),running=computed(()=>report.value?.status==='running');
 const builds=computed(()=>dailyBuildGroups(report.value?.entries));
@@ -30,8 +43,32 @@ async function showBuild(build) {
   issueHeading.value?.focus();
 }
 const greenCount=computed(()=>dailyEntries(report.value?.entries,'green').length);
-const differentScope=computed(()=>report.value&&myWorkSnapshot.value&&['repo','milestone','scope','user','label'].some(key=>report.value.config[key]!==myWorkSnapshot.value.config[key]));
-const changedIssues=computed(()=>{if(!report.value||!myWorkSnapshot.value||differentScope.value||running.value)return false;const current=new Set(myWorkSnapshot.value.issues.filter(issue=>issue.state!=='closed'&&!(issue.labels||[]).some(label=>label.name.toLowerCase()==='qa/none')).map(issue=>issue.html_url.toLowerCase()));return report.value.entries.some(entry=>!entry.closed&&!entry.qaNone&&!current.has(entry.issueUrl.toLowerCase()));});
+const differentScope=computed(()=>report.value&&!report.value.trackerId&&myWorkSnapshot.value&&!sameWorkScope(report.value.config,myWorkSnapshot.value.config));
+const issueKey = url => url.trim().replace(/\/$/, '').toLowerCase();
+const currentIssues = computed(() => {
+ const issues = props.tracker ? trackerIssues([props.tracker], props.tracker.id) : myWorkSnapshot.value?.issues;
+ if (!issues) return null;
+ const eligible = issues.filter(issue => issue.state === 'open' &&
+  !(issue.labels || []).some(label => label.name?.trim().toLowerCase() === 'qa/none'));
+ return new Map(eligible.map(issue => [issueKey(issue.html_url), issue]));
+});
+const canScan = computed(() => !props.archived && (props.tracker
+ ? currentIssues.value?.size > 0
+ : !!(props.scopeConfig || myWorkSnapshot.value)));
+const changedIssues = computed(() => {
+ const saved = report.value;
+ const current = currentIssues.value;
+ if (!saved || !current || differentScope.value || running.value) return false;
+ const entries = saved.entries || [];
+ if (!entries.length && saved.status !== 'completed') return false;
+ const observed = new Map(entries.map(entry => [issueKey(entry.issueUrl), entry]));
+ for (const [key, issue] of current) {
+  const entry = observed.get(key);
+  if (!entry) return true;
+  if ((entry.closed || entry.qaNone) && Date.parse(issue.updated_at) > Date.parse(saved.finishedAt || saved.startedAt)) return true;
+ }
+ return entries.some(entry => !entry.closed && !entry.qaNone && !current.has(issueKey(entry.issueUrl)));
+});
 const qaLabel=entry=>({found:'QA template found on GitHub',draft:'QA template found on GitHub · needs details',not_found:'No QA template found on GitHub',not_required:'QA not required · QA/None',unknown:entry.verdict==='pending'?'Not scanned yet':'QA template check incomplete'}[entry.qaState]||'QA template check incomplete');
 const safeLink=url=>{try{const value=new URL(url);return value.protocol==='https:'&&value.hostname==='github.com'&&!value.username&&!value.password;}catch{return false;}};
 watch([filter, buildKey], () => { limit.value = 20; });
@@ -41,13 +78,13 @@ watch(activeTab,tab=>{if(tab==='my-work')void refreshDailyReadiness();});
 </script>
 <template>
  <section class="daily-panel" aria-label="Readiness briefing">
-  <header><div><span class="daily-eyebrow">Issue readiness</span><h2>Readiness briefing</h2><p>Build evidence, QA guidance, and plans to prepare.</p></div><div class="daily-actions"><button :disabled="busy||scanBusy||running||!myWorkSnapshot" @click="scan">{{running?'Scanning…':'Scan now'}}</button><button v-if="running" :disabled="busy" @click="changeDailyReadiness('cancel')">Cancel scan</button><button class="daily-subtle" @click="setActivePanelTab('settings')">Daily scan {{state.enabled?'on':'off'}} · Settings ↗</button></div></header>
+  <header><div><span class="daily-eyebrow">Issue readiness</span><h2>Readiness briefing</h2><p>Build evidence, QA guidance, and plans to prepare.</p></div><div class="daily-actions"><button :disabled="busy||scanBusy||running||!canScan" @click="scan">{{running?'Scanning…':scanBusy?'Starting scan…':'Scan now'}}</button><button v-if="running" :disabled="busy" @click="changeDailyReadiness('cancel')">Cancel scan</button><button class="daily-subtle" @click="setActivePanelTab('settings')">Daily scan {{state.enabled?'on':'off'}} · Settings ↗</button></div></header>
   <p v-if="error||state.storageError" class="daily-alert" role="alert">{{error||state.storageError}}</p>
   <template v-if="report">
-   <div class="daily-meta"><strong>{{report.milestone}}</strong><span>{{dailyScopeLabel(report.config)}}</span><span>{{new Date(report.startedAt).toLocaleString()}} · {{report.status}}</span></div>
-   <p v-if="differentScope" class="daily-alert">This saved report is for a different My Work scope. Scan now to check the current scope.</p>
-   <p v-if="changedIssues" class="daily-alert">Your GitHub issue list has changed since this saved report. Scan now to update its counts and build observations.</p>
-   <ReadinessProgress v-if="running" :progress="report.progress||[]" :started-at="report.startedAt"/><p v-if="running&&report.currentIssue" class="daily-caption">Checking: {{report.currentIssue}}</p><div v-if="running" role="status" class="daily-progress"><span>{{report.total?`${report.checked} of ${report.total} issues checked`:'Refreshing your milestone from GitHub…'}}</span><progress :value="report.checked" :max="report.total||1"></progress></div>
+   <div class="daily-meta"><strong>{{report.milestone}}</strong><span>{{report.trackerId?'Release tracker':dailyScopeLabel(report.config)}}</span><span>{{new Date(report.startedAt).toLocaleString()}} · {{report.status}}</span></div>
+   <p v-if="differentScope" class="daily-alert">Your saved My Work covers a different milestone scope from this report.</p>
+   <p v-if="changedIssues" class="daily-alert">Your issue list has changed since this scan.<template v-if="canScan"> Scan again to update this report.</template></p>
+   <ReadinessProgress v-if="running" :progress="report.progress||[]" :started-at="report.startedAt"/><p v-if="running&&report.currentIssue" class="daily-caption">Checking: {{report.currentIssue}}</p><div v-if="running" role="status" class="daily-progress"><span>{{report.total?`${report.checked} of ${report.total} issues checked`:report.trackerId?'Preparing release issues…':'Refreshing your milestone from GitHub…'}}</span><progress :value="report.checked" :max="report.total||1"></progress></div>
    <p v-if="report.error" class="daily-alert">{{report.error}}</p>
    <div class="daily-stats">
     <button :aria-pressed="!selectedBuild&&filter==='ready'" @click="showReportFilter('ready')"><strong>{{report.ready}}</strong><span>Fixes in a Rancher build</span></button>

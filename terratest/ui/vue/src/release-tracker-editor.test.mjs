@@ -12,7 +12,7 @@ const {compileScript, parse} = await import('@vue/compiler-sfc');
 const hook = registerHooks({load(url, context, next) {
   if (!url.endsWith('.vue')) return next(url, context);
   let source = 'export default {render: () => null}';
-  if (url.endsWith('/ReleaseTrackers.vue') || url.endsWith('/TrackerWorkQueue.vue') || url.endsWith('/AddIssueToTracker.vue')) {
+  if (url.endsWith('/ReleaseTrackers.vue') || url.endsWith('/TrackerWorkQueue.vue') || url.endsWith('/AddIssueToTracker.vue') || url.endsWith('/DailyReadinessPanel.vue')) {
     const {descriptor} = parse(readFileSync(new URL(url), 'utf8'));
     source = compileScript(descriptor, {id:'release-trackers', inlineTemplate:true}).content;
   }
@@ -24,7 +24,9 @@ const {default:ReleaseTrackers} = await import('./ReleaseTrackers.vue');
 const {default:AddIssueToTracker} = await import('./AddIssueToTracker.vue');
 const {default:TrackerWorkQueue} = await import('./TrackerWorkQueue.vue');
 const {changeTracker, loadTrackers, trackerBusy, trackerAction, selectedTracker} = await import('./release-trackers-store.mjs');
-const {createApp, h, nextTick} = await import('vue');
+const {dailyReadiness} = await import('./daily-readiness-store.mjs');
+const {myWorkSnapshot} = await import('./my-work-store.mjs');
+const {createApp, h, nextTick, reactive} = await import('vue');
 hook.deregister();
 
 const tracker = {
@@ -270,3 +272,75 @@ test('an individually added issue stays visible when returning to a previously f
   await nextTick();
   assert.deepEqual([...queue.querySelectorAll('.mw-issue-title')].map(el => el.textContent), ['Individually added', 'Linked issue']);
 });
+
+
+test('a release queue can start and rescan its own briefing without an individual milestone intake', async t => {
+  const issue = {number:42, state:'open', title:'Release issue', html_url:'https://github.com/rancher/rancher/issues/42'};
+  const release = {...tracker, issues:[{repo:'rancher/rancher', number:42, snapshot:issue}]};
+  const saved = {trackerId:release.id, milestone:release.name, status:'completed', total:1,
+    startedAt:'2026-12-08T18:00:00Z', entries:[{issueUrl:issue.html_url, number:42, title:issue.title, verdict:'pending'}]};
+  const requests = [];
+  globalThis.fetch = async (path, options) => {
+    requests.push({path, ...JSON.parse(options.body)});
+    return Response.json({report:saved});
+  };
+  dailyReadiness.value = {report:{...saved, trackerId:'another-release'}};
+  t.after(() => {dailyReadiness.value = {enabled:false, report:null};});
+  const host = mount(t, TrackerWorkQueue, {tracker:release});
+  assert.equal(host.querySelector('.daily-panel'), null);
+
+  button(host, 'Scan release readiness').click();
+  await setImmediate();
+  const panel = host.querySelector('.daily-panel');
+  assert.match(panel.querySelector('.daily-meta').textContent, /Saved releaseRelease tracker/);
+  assert.match(panel.querySelector('.daily-list').textContent, /Release issue/);
+  const rescan = button(panel, 'Scan now');
+  assert.equal(rescan.disabled, false);
+  rescan.click();
+  await setImmediate();
+  assert.deepEqual(requests.map(({path, action, trackerId}) => [path, action, trackerId]), [
+    ['/api/issue-readiness/daily', 'scan', release.id],
+    ['/api/issue-readiness/daily', 'scan', release.id],
+  ]);
+});
+
+
+for (const scope of ['tracker', 'milestone']) {
+  test(scope + ' briefing recognizes added issues and respects newer scan evidence', async t => {
+    const config = {repo:'rancher/rancher', milestone:1, scope:'all'};
+    const makeIssue = number => ({number, state:'open', labels:[], title:'Issue '+number,
+      updated_at:'2026-12-07T10:00:00Z', html_url:'https://github.com/rancher/rancher/issues/'+number});
+    const snapshot = reactive({config, milestone:{number:1,title:'Line'}, issues:[makeIssue(1), makeIssue(2), makeIssue(3)]});
+    const isTracker = scope === 'tracker';
+    const props = isTracker ? {tracker:{...tracker, milestones:[{config, snapshot}]}} : {snapshot};
+    const startedAt = '2026-12-08T10:00:00Z';
+    myWorkSnapshot.value = isTracker ? null : snapshot;
+    dailyReadiness.value = {report:{config, trackerId:isTracker ? tracker.id : undefined, startedAt,
+      entries:snapshot.issues.map(issue => ({title:issue.title, number:issue.number, issueUrl:issue.html_url,
+        closed:issue.number === 2, qaNone:issue.number === 3, verdict:'pending'})),
+      status:'completed', total:3, milestone:isTracker ? tracker.name : snapshot.milestone.title}};
+    t.after(() => {dailyReadiness.value = {enabled:false, report:null}; myWorkSnapshot.value = null;});
+    const host = mount(t, TrackerWorkQueue, props);
+    const panel = host.querySelector('.daily-panel');
+    const changed = () => panel.textContent.includes('Your issue list has changed');
+    assert.equal(changed(), false);
+
+    snapshot.issues.push(makeIssue(4));
+    await nextTick();
+    assert.equal(changed(), true);
+    snapshot.issues.pop();
+    await nextTick();
+    assert.equal(changed(), false);
+    snapshot.issues[1].updated_at = '2026-12-09T10:00:00Z';
+    await nextTick();
+    assert.equal(changed(), true);
+
+    snapshot.issues[0].state = 'closed';
+    snapshot.issues[1].state = 'closed';
+    snapshot.issues[2].labels = [{name:'QA/None'}];
+    await nextTick();
+    assert.equal(changed(), true);
+    assert.equal(button(panel, 'Scan now').disabled, isTracker);
+    assert.equal(!!button(host, isTracker ? 'Scan release readiness' : 'Scan milestone readiness'), !isTracker);
+  });
+}

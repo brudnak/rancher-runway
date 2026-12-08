@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"github.com/brudnak/ha-rancher-rke2/internal/cachelab"
 	"github.com/brudnak/ha-rancher-rke2/internal/prbuild"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -43,6 +45,7 @@ type dailyReadinessEntry struct {
 	Error      string                `json:"error,omitempty"`
 }
 type dailyReadinessReport struct {
+	TrackerID    string                `json:"trackerId,omitempty"`
 	ID           string                `json:"id"`
 	Progress     []prbuild.Progress    `json:"progress,omitempty"`
 	CurrentIssue string                `json:"currentIssue,omitempty"`
@@ -75,9 +78,10 @@ type dailyReadinessState struct {
 	StorageError  string                `json:"storageError,omitempty"`
 }
 type dailyReadinessRequest struct {
-	Action   string `json:"action"`
-	Enabled  *bool  `json:"enabled,omitempty"`
-	Timezone string `json:"timezone,omitempty"`
+	TrackerID string `json:"trackerId,omitempty"`
+	Action    string `json:"action"`
+	Enabled   *bool  `json:"enabled,omitempty"`
+	Timezone  string `json:"timezone,omitempty"`
 }
 type dailyReadinessService struct {
 	workers     *panelWorkers
@@ -86,6 +90,7 @@ type dailyReadinessService struct {
 	state       dailyReadinessState
 	cancel      context.CancelFunc
 	now         func() time.Time
+	tracker     func(string) (releaseTracker, error)
 	scope       func() (myWorkSnapshot, error)
 	fetch       func(context.Context, myWorkConfig) (myWorkSnapshot, error)
 	plans       func() ([]issuePackage, error)
@@ -141,6 +146,9 @@ func (s *dailyReadinessService) snapshot() dailyReadinessState {
 	return out
 }
 func (s *dailyReadinessService) change(req dailyReadinessRequest) error {
+	if req.TrackerID != "" && req.Action != "scan" {
+		return fmt.Errorf("choose a release tracker only for a manual scan")
+	}
 	if req.Action == "settings" {
 		if req.Enabled == nil {
 			return fmt.Errorf("choose whether daily scanning is enabled")
@@ -172,24 +180,46 @@ func (s *dailyReadinessService) change(req dailyReadinessRequest) error {
 	if err != nil || req.Timezone == "" {
 		return fmt.Errorf("choose a valid calendar timezone")
 	}
-	scope, err := s.scope()
-	if err != nil {
-		return err
-	}
-	if scope.Config.Milestone == 0 {
-		if req.Action == "auto" {
-			return nil
-		}
-		return fmt.Errorf("pull a milestone in My Work before scanning")
-	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.cancel != nil {
+		if req.Action == "scan" && req.TrackerID != s.state.Report.TrackerID {
+			return fmt.Errorf("another scan is running. Wait for it to finish or cancel it in My Work")
+		}
 		return nil
 	}
+
 	day := s.now().In(zone).Format("2006-01-02")
-	if req.Action == "auto" && (!s.state.Enabled || s.state.LastAutoDay == day && s.state.LastAutoScope == scope.Config) {
-		return nil
+	var config myWorkConfig
+	var name string
+	var run func(context.Context, string)
+	if req.TrackerID != "" {
+		tracker, err := s.tracker(req.TrackerID)
+		if err != nil {
+			return err
+		}
+		name = tracker.Name
+		run = func(ctx context.Context, id string) {
+			observed := releaseObserved(tracker)
+			issues := make([]issueRadarIssue, 0, len(observed))
+			for _, url := range slices.Sorted(maps.Keys(observed)) {
+				issues = append(issues, observed[url])
+			}
+			s.scanIssues(ctx, id, name, issues)
+		}
+	} else {
+		scope, err := s.scope()
+		if err != nil {
+			return err
+		}
+		config, name = scope.Config, scope.Milestone.Title
+		if req.Action == "auto" && (!s.state.Enabled || config.Milestone == 0 || s.state.LastAutoDay == day && s.state.LastAutoScope == config) {
+			return nil
+		}
+		if config.Milestone == 0 {
+			return fmt.Errorf("pull a milestone in My Work before scanning")
+		}
+		run = func(ctx context.Context, id string) { s.scanMilestone(ctx, id, config) }
 	}
 	if s.workers == nil {
 		s.workers = &panelWorkers{}
@@ -206,16 +236,18 @@ func (s *dailyReadinessService) change(req dailyReadinessRequest) error {
 	}()
 	next := s.state
 	next.StorageError = ""
-	next.LastAutoDay = day
-	next.LastAutoScope = scope.Config
-	next.Report = &dailyReadinessReport{ID: cachelab.ID(), Trigger: req.Action, Day: day, Timezone: req.Timezone, StartedAt: s.now().UTC(), Config: scope.Config, Milestone: scope.Milestone.Title, Status: "running", Entries: []dailyReadinessEntry{}}
+	if req.TrackerID == "" {
+		next.LastAutoDay = day
+		next.LastAutoScope = config
+	}
+	next.Report = &dailyReadinessReport{ID: cachelab.ID(), Trigger: req.Action, Day: day, Timezone: req.Timezone, StartedAt: s.now().UTC(), TrackerID: req.TrackerID, Config: config, Milestone: name, Status: "running", Entries: []dailyReadinessEntry{}}
 	if err = s.persistLocked(next); err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(parent, 20*time.Minute)
 	s.cancel = cancel
 	launched = true
-	go func() { defer done(); s.run(ctx, next.Report.ID, scope.Config) }()
+	go func() { defer done(); run(ctx, next.Report.ID) }()
 	return nil
 }
 func (s *dailyReadinessService) update(id string, fn func(*dailyReadinessReport)) bool {
@@ -258,7 +290,7 @@ func (s *dailyReadinessService) finish(id, status, message string) {
 func dailyIssueKey(raw string) string {
 	return strings.ToLower(strings.TrimSuffix(strings.TrimSpace(raw), "/"))
 }
-func (s *dailyReadinessService) run(ctx context.Context, id string, config myWorkConfig) {
+func (s *dailyReadinessService) scanMilestone(ctx context.Context, id string, config myWorkConfig) {
 	fresh, err := s.fetch(ctx, config)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -268,6 +300,10 @@ func (s *dailyReadinessService) run(ctx context.Context, id string, config myWor
 		}
 		return
 	}
+	s.scanIssues(ctx, id, fresh.Milestone.Title, fresh.Issues)
+}
+
+func (s *dailyReadinessService) scanIssues(ctx context.Context, id, name string, issues []issueRadarIssue) {
 	packages, err := s.plans()
 	if err != nil {
 		s.finish(id, "failed", "Could not read saved plans: "+err.Error())
@@ -282,7 +318,7 @@ func (s *dailyReadinessService) run(ctx context.Context, id string, config myWor
 		}
 	}
 	entries := []dailyReadinessEntry{}
-	for _, issue := range fresh.Issues {
+	for _, issue := range issues {
 		if issue.State != "open" || issueQANone(issue) {
 			continue
 		}
@@ -292,7 +328,7 @@ func (s *dailyReadinessService) run(ctx context.Context, id string, config myWor
 	if !s.update(id, func(r *dailyReadinessReport) {
 		r.Total = len(entries)
 		r.Remaining = len(entries)
-		r.Milestone = fresh.Milestone.Title
+		r.Milestone = name
 		r.Entries = entries
 		for _, entry := range entries {
 			if entry.NeedsPlan {
@@ -383,13 +419,29 @@ func (s *dailyReadinessService) run(ctx context.Context, id string, config myWor
 	case ctx.Err() != nil:
 		s.finish(id, "cancelled", "Scan stopped. Completed observations are saved; remaining issues are unchecked.")
 	case r.Remaining > 0:
-		s.finish(id, "partial", fmt.Sprintf("Checked at most %d issues per scan. Narrow My Work to scan the rest.", dailyReadinessLimit))
+		s.finish(id, "partial", fmt.Sprintf("Checked at most %d issues per scan. Narrow the scope to scan the rest.", dailyReadinessLimit))
 	case r.Incomplete > 0:
 		s.finish(id, "partial", "Some issues have missing or inaccessible evidence. See each result before choosing what to test.")
 	default:
 		s.finish(id, "completed", "")
 	}
 }
+func (s *issuePackageService) readinessTracker(id string) (releaseTracker, error) {
+	lib, err := s.releaseTrackers()
+	if err != nil {
+		return releaseTracker{}, err
+	}
+	for _, tracker := range lib.Trackers {
+		if tracker.ID == id {
+			if tracker.Archived {
+				return releaseTracker{}, fmt.Errorf("choose an active release tracker to scan")
+			}
+			return tracker, nil
+		}
+	}
+	return releaseTracker{}, fmt.Errorf("release tracker no longer exists. Refresh your trackers")
+}
+
 func (p *localControlPanel) dailyReadinessBackend() (*dailyReadinessService, error) {
 	packages, err := p.issuePackageService()
 	if err != nil {
@@ -407,6 +459,7 @@ func (p *localControlPanel) dailyReadinessBackend() (*dailyReadinessService, err
 		return nil, err
 	}
 	s.workers = &p.workers
+	s.tracker = packages.readinessTracker
 	s.scope = packages.myWork
 	s.plans = packages.list
 	s.fetch = func(ctx context.Context, c myWorkConfig) (myWorkSnapshot, error) {
