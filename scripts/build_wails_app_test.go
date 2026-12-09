@@ -21,7 +21,7 @@ func TestWailsBuildPreparesAssetsWithoutLegacyEmbedAnalysis(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, name := range []string{"build-wails-app.sh", "app-bundle-utils.sh", "prepare-runtime-data.sh"} {
+	for _, name := range []string{"build-wails-app.sh", "app-bundle-utils.sh", "prepare-runtime-data.sh", "build-macos-desktop-library.sh"} {
 		data, err := os.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)
@@ -38,6 +38,28 @@ func TestWailsBuildPreparesAssetsWithoutLegacyEmbedAnalysis(t *testing.T) {
 	}
 	write("tools/uname", "#!/usr/bin/env bash\nprintf 'Darwin\\n'\n", 0o755)
 	write("tools/go", "#!/usr/bin/env bash\necho 'Unexpected Go invocation' >&2\nexit 1\n", 0o755)
+	write("tools/lipo", `#!/usr/bin/env bash
+set -eu
+[[ "$1" == "-archs" && -s "$2" ]]
+echo arm64
+`, 0o755)
+	write("tools/xcrun", `#!/usr/bin/env bash
+set -eu
+[[ "$1 $2 $3" == "--sdk macosx swiftc" && " $* " == *" -target arm64-apple-macosx12.0 "* ]]
+[[ "${!#}" == */arm64.dylib ]]
+echo compiled > "${!#}"
+`, 0o755)
+	write("tools/codesign", `#!/usr/bin/env bash
+set -eu
+target="${!#}"
+if [[ "$target" == *.app ]]; then
+  target="$target/Contents/Frameworks/libRunwayDesktop.dylib"
+  [[ "$(cat "$target")" == "signed" ]]
+elif [[ "$1" == --force ]]; then
+  [[ "$(cat "$target")" == "compiled" ]]
+  echo signed > "$target"
+fi
+`, 0o755)
 	write("tools/npm", `#!/usr/bin/env bash
 set -euo pipefail
 [[ "$*" == 'run build:panel-ui' ]]
@@ -57,6 +79,8 @@ set -euo pipefail
 [[ -s "${RANCHER_RUNWAY_REPO}/terratest/ui/static/control_panel_header_vue.js" ]]
 [[ -s "${RANCHER_RUNWAY_REPO}/terratest/automation-output/go.mod" ]]
 [[ -s "${RANCHER_RUNWAY_REPO}/desktop/wails/build/appicon.png" ]]
+mkdir -p "build/bin/Rancher Runway.app/Contents/MacOS"
+echo app > "build/bin/Rancher Runway.app/Contents/MacOS/Rancher Runway"
 printf '%s\n' "$@" > "${RANCHER_RUNWAY_REPO}/wails-arguments.txt"
 `, 0o755)
 

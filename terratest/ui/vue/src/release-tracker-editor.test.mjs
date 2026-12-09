@@ -82,6 +82,29 @@ function mount(t, component, props) {
 const button = (host, label) => [...host.querySelectorAll('button')].find(el => el.textContent.trim() === label);
 const submit = host => host.querySelector('.rt-editor').dispatchEvent(new window.Event('submit'));
 
+test('both tracker upload controls offer the Confluence Word export and omit PDF', async t => {
+  globalThis.fetch = async () => Response.json({trackers:[tracker]});
+  const host = mount(t, ReleaseTrackers);
+  await setImmediate();
+
+  for (const action of ['+ Add tracker', 'Edit']) {
+    button(host, action).click();
+    await nextTick();
+    if (action === 'Edit') {
+      button(host, 'Import plan').click();
+      await nextTick();
+    }
+    const upload = host.querySelector('input[type=file]');
+    assert.ok(upload);
+    const formats = upload.getAttribute('accept').split(',');
+    assert.ok(formats.includes('.doc') && formats.includes('.docx'));
+    assert.ok(!formats.includes('.pdf'));
+    assert.match(host.querySelector('.rt-editor').textContent, /Tentative Release Planning document from Confluence as a Word file/);
+    button(host, 'Cancel').click();
+    await nextTick();
+  }
+});
+
 test('a conflicting save preserves the draft and cannot overwrite or delete the changed tracker after reload', async t => {
   let saved = {...tracker, notes:'Initial notes'};
   let revision = 'one';

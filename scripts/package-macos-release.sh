@@ -242,6 +242,7 @@ build_signed_app() (
   architectures="$(lipo -archs "${executable_path}")"
   [[ " ${architectures} " == *" arm64 "* ]] || die "the app executable is missing arm64"
   [[ " ${architectures} " == *" x86_64 "* ]] || die "the app executable is missing x86_64"
+  bash "${repo_root}/scripts/build-macos-desktop-library.sh" "${app_path}" "${minimum_macos_version}" "${codesign_args[@]}"
 
   runtime_stage="${temporary_root}/runtime"
   mkdir -p "${runtime_stage}/bin"
@@ -325,7 +326,13 @@ build_signed_app() (
 
   # Sign only the outer bundle: re-signing nested code here would change the
   # lifecycle worker after its checksum has been recorded in runtime.sha256.
-  codesign "${codesign_args[@]}" "${app_path}"
+  if [[ "${signing_mode}" == "adhoc" ]]; then
+    # Hardened library validation requires matching Team IDs. Ad-hoc signatures
+    # have no Team ID, so this local test host uses ordinary ad-hoc signing.
+    codesign --force --sign - "${app_path}"
+  else
+    codesign "${codesign_args[@]}" "${app_path}"
+  fi
   codesign --verify --deep --strict --verbose=2 "${app_path}"
 )
 

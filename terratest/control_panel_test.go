@@ -442,7 +442,7 @@ func TestHandleControlPanelStaticAssetServesAllowlistedModules(t *testing.T) {
 	}
 }
 
-func TestReleasePlanImporterServesItsLazyParsers(t *testing.T) {
+func TestReleasePlanImporterServesItsDOCXParser(t *testing.T) {
 	panel := &localControlPanel{}
 	load := func(path string) string {
 		t.Helper()
@@ -457,13 +457,11 @@ func TestReleasePlanImporterServesItsLazyParsers(t *testing.T) {
 		return recorder.Body.String()
 	}
 	entry := load("/static/release_plan_import.js")
-	for _, parser := range []string{"release-plan-docx.js", "release-plan-pdf.js"} {
-		if !strings.Contains(entry, "./plan-import/"+parser) {
-			t.Fatalf("importer is missing the relative import for %s", parser)
-		}
-		if load("/static/plan-import/"+parser) == "" {
-			t.Fatalf("embedded parser %s is empty", parser)
-		}
+	if !strings.Contains(entry, "./plan-import/release-plan-docx.js") {
+		t.Fatal("importer is missing the relative import for the DOCX parser")
+	}
+	if load("/static/plan-import/release-plan-docx.js") == "" {
+		t.Fatal("embedded DOCX parser is empty")
 	}
 }
 

@@ -27,7 +27,7 @@ The managed Mac app stores investigation records and assistant notes in the curr
 | Release Trackers and navigation | Home and My Work respect an open tracker draft. Workspace shortcuts respect dialogs and text composition. Activity indicators continue to show ongoing work after switching tabs. |
 | Issue Package bundles | Export checks the displayed revision, report drafts respect changed sharing options, and private restore preserves selections through GitHub authorization. Recent backups display titles when metadata matches the exact revision. Older backups can be identified in preview. |
 | GitHub Actions | From Test Lab, connect a private repository, browse workflows, inspect a manual trigger and required inputs, then open that specific workflow on GitHub. Account changes clear stale choices. A newly created remote repository can be reconnected after a local save failure. |
-| Large source files | Setup's script, the image inspection panel and the Rancher plan tests were broken into focused files. Small text plans import without downloading the generated DOCX or PDF parsers. |
+| Large source files | Setup's script, the image inspection panel and the Rancher plan tests were broken into focused files. The release plan importer loads the DOCX parser only for DOCX files. |
 
 Two follow-ups remain for local exports. Restoring a library ZIP requires choosing its package bundles individually. A process or power failure between publishing a bundle and its companion Markdown file could also leave a single file on disk.
 

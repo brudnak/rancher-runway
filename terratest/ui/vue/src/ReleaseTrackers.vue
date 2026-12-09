@@ -11,6 +11,8 @@ import {myWorkRows,myWorkMetrics} from './my-work.mjs';
 import {issuePackageSummaries} from './issue-packages-store.mjs';
 import {filterMilestones} from './milestones.mjs';
 const props = defineProps({compact:Boolean});
+const planFileTypes = '.doc,.docx,.txt,.md,.html,.htm,.mht,.mhtml';
+const planUploadHelp = 'Download the Tentative Release Planning document from Confluence as a Word file, then upload it here.';
 const expanded=ref({});
 watch(()=>trackerLibrary.value.trackers,items=>{if(!Object.keys(expanded.value).length&&items.length)expanded.value[items.find(t=>!t.archived)?.id||items[0].id]=true;},{immediate:true});
 function closeEditor() { draft.value=null; originalTracker.value=null; }
@@ -81,7 +83,13 @@ function applyDates(){for(const p of proposals.value.filter(x=>x.selected)){cons
  <fieldset :disabled="trackerBusy||importBusy"><legend>{{draft.id?'Edit release tracker':'New release tracker'}}</legend>
  <div v-if="!draft.id" class="rt-simple-create">
  <div class="rt-month-name"><label>Release month<ReleaseMonthPicker :model-value="draft.month" @update:model-value="changeMonth"/></label><label>Tracker name<input v-model="draft.name" required maxlength="120" placeholder="October 2026"/><small class="rt-muted">Suggested from your month. Rename it anytime.</small></label></div>
- <div class="rt-upload"><h3>Fill it from your release plan</h3><p class="rt-muted">Optional · Upload the whole planner. We’ll find the {{monthName(draft.month)}} release section and fill its key dates.</p><label class="rt-upload-button">{{importBusy?'Reading your plan…':planFilename?'Replace planning document':'Choose planning document'}}<input type="file" accept=".doc,.docx,.pdf,.txt,.md,.html,.mht,.mhtml" @change="importFile" :disabled="importBusy" aria-label="Upload planning document"/></label><small v-if="planFilename">{{planFilename}}</small><p class="rt-muted">Confluence Word export (.doc), DOCX, PDF, or text · stays on this device</p></div>
+ <div class="rt-upload">
+  <h3>Fill it from your release plan</h3>
+  <p class="rt-muted">{{planUploadHelp}} Runway will fill in the key dates for {{monthName(draft.month)}}.</p>
+  <label class="rt-upload-button">{{importBusy?'Reading your plan…':planFilename?'Replace planning document':'Choose planning document'}}<input type="file" :accept="planFileTypes" @change="importFile" :disabled="importBusy" aria-label="Upload planning document"/></label>
+  <small v-if="planFilename">{{planFilename}}</small>
+  <p class="rt-muted">Up to 20 MB · The file stays on this device.</p>
+ </div>
  <p v-if="importError" class="rt-error" role="status">{{importError}}</p><p v-if="planNotice" class="rt-plan-notice" role="status">{{planNotice}}</p>
  <div v-for="c in draft.checkpoints.filter(c=>c.date)" :key="c.id" class="rt-simple-date"><input type="checkbox" :checked="!c.disabled" @change="c.disabled=!$event.target.checked" :aria-label="`Include ${c.name}`"/><input v-model="c.name" aria-label="Date name"/><input type="date" v-model="c.date" :disabled="c.disabled" aria-label="Release date"/><small v-if="c.tentative" class="rt-muted">Tentative</small></div>
 
@@ -103,7 +111,11 @@ function applyDates(){for(const p of proposals.value.filter(x=>x.selected)){cons
  <div class="rt-heading rt-subheading"><h3>Release schedule</h3><div class="rt-actions"><button type="button" @click="importOpen=!importOpen">Import plan</button><button type="button" @click="addDate">+ Custom date</button></div></div>
  <p class="rt-muted">Check the dates you need for this release. Unchecking hides a date from timelines and countdowns, while keeping its saved details. Names and dates are editable.</p>
  <p class="rt-muted">Shared dates apply to every milestone. A milestone-specific date with the same name overrides its shared date.</p>
- <div v-if="importOpen" class="rt-import"><h3>Import and review dates</h3><p class="rt-muted">Paste your planner or choose a Confluence Word export, PDF, DOCX, or text file. Extraction stays on this device. Review suggestions before adding them.</p><input type="file" accept=".doc,.pdf,.docx,.txt,.md,.html,.mht,.mhtml" @change="importFile" :disabled="importBusy" aria-label="Import release plan"/><textarea v-model="sourceText" rows="5" placeholder="Code freeze: 16 Oct 2026&#10;Charts QA sign-off: 22 Oct 2026"/><button type="button" @click="scanText" :disabled="importBusy||!sourceText.trim()">{{importBusy?'Reading document…':'Find dates'}}</button><p v-if="importError" role="status" class="rt-error">{{importError}}</p>
+ <div v-if="importOpen" class="rt-import"><h3>Import and review dates</h3>
+  <p class="rt-muted">{{planUploadHelp}} You can also paste the plan text below.</p>
+  <input type="file" :accept="planFileTypes" @change="importFile" :disabled="importBusy" aria-label="Import release plan"/>
+  <textarea v-model="sourceText" rows="5" placeholder="Code freeze: 16 Oct 2026&#10;Charts QA sign-off: 22 Oct 2026"/>
+  <button type="button" @click="scanText" :disabled="importBusy||!sourceText.trim()">{{importBusy?'Reading document…':'Find dates'}}</button><p v-if="importError" role="status" class="rt-error">{{importError}}</p>
  <div v-for="p in proposals" :key="p.id" class="rt-proposal"><div class="rt-date-row"><input type="checkbox" v-model="p.selected" :aria-label="`Include ${p.name}`"/><input v-model="p.name" aria-label="Proposed checkpoint name"/><input type="date" v-model="p.date" aria-label="Proposed date"/><select v-model="p.milestone" aria-label="Apply date to"><option value="">Shared release date</option><option v-for="m in draft.milestones" :value="milestoneKey(m.config)">{{m.snapshot?.milestone.title}}</option></select></div><small v-if="p.previous">Saved: {{p.previous}} → Proposed: {{p.date}}</small><details><summary>Source text</summary><pre>{{p.source}}</pre></details></div>
  <button v-if="proposals.length" type="button" class="rt-primary" @click="applyDates" :disabled="!proposals.some(p=>p.selected&&p.name.trim()&&p.date)||proposals.some(p=>p.selected&&(!p.name.trim()||!p.date))">Add selected dates to draft</button></div>
  <div v-for="c in draft.checkpoints" :key="c.id" class="rt-date-row rt-checkpoint" :class="{'rt-checkpoint-off':c.disabled}"><input type="checkbox" :checked="!c.disabled" @change="c.disabled=!$event.target.checked" :aria-label="`Include ${c.name||'custom checkpoint'} in schedule`"/><input v-model="c.name" required maxlength="120" placeholder="Checkpoint name" aria-label="Checkpoint name"/><input type="date" v-model="c.date" :required="!c.disabled && !!draft.id" :disabled="c.disabled" min="2000-01-01" max="2200-12-31" aria-label="Checkpoint date"/><select v-model="c.milestone" :disabled="c.disabled" aria-label="Checkpoint scope"><option value="">Shared release date</option><option v-for="m in draft.milestones" :value="milestoneKey(m.config)">{{m.snapshot?.milestone.title}}</option></select><label class="rt-inline"><input type="checkbox" v-model="c.tentative" :disabled="c.disabled"/>Tentative</label><button v-if="!c.kind" type="button" @click="draft.checkpoints=draft.checkpoints.filter(x=>x.id!==c.id)" :aria-label="`Remove ${c.name||'checkpoint'}`">Remove</button></div>

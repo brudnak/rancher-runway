@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {confluencePlanText} from './release-plan-text.mjs';
+import {readPlanFile} from './release-plan-import.mjs';
 import {extractReleaseMonth,monthName} from './release-trackers.mjs';
 const html='<html><style>ignore this</style><h1>2026</h1><h2>Diet October</h2><table><tr><td>Rancher v2.15.3</td><td>Bug Complete &amp; Release Note Labels</td><td><p>09 Oct 2026</p></td></tr><tr><td>Code Freeze</td><td>16 Oct 2026</td></tr><tr><td>Tentative Release</td><td>28 Oct 2026</td></tr></table><p>October Charts Dates</p><ul><li>Charts QA Sign Off: 22 Oct 2026</li></ul><p>Holiday: 12 Oct 2026</p><h2>November</h2><p>Rancher v2.16.0</p><p>Feature Complete</p><p>09 Oct 2026</p><p>UI: 16 Oct 2026</p><p>Code Freeze</p><p>06 Nov 2026</p><h1>2027</h1><h2>October</h2><p>Code Freeze: 15 Oct 2027</p></html>';
 test('Confluence MIME export decodes quoted printable without executing or keeping styles',()=>{
@@ -26,6 +27,24 @@ test('unstructured text explicitly falls back to calendar-month matching',()=>{
 });
 test('unsupported binary Word inputs are rejected with an actionable message',()=>{
  assert.throws(()=>confluencePlanText('\u00d0\u00cf\u0011\u00e0'),/binary .doc/);
+});
+
+test('the tracker importer reads the Confluence Word export and plain-text plans', async () => {
+  const doc = new File([html], 'Tentative Release Planning.doc', {type: 'application/msword'});
+  const october = extractReleaseMonth(await readPlanFile(doc), '2026-10');
+  assert.deepEqual(october.versions, ['v2.15.3']);
+  const text = 'Code freeze: 16 Oct 2026';
+  assert.equal(await readPlanFile(new File([text], 'plan.txt')), text);
+});
+
+test('PDF extension, MIME type, and file signature each reject the upload with Word export guidance', async () => {
+  for (const file of [
+    new File([''], 'Plan.PDF'),
+    new File([''], 'Plan.doc', {type: 'application/pdf'}),
+    new File(['%PDF-1.7\n'], 'Plan.txt'),
+  ]) {
+    await assert.rejects(readPlanFile(file), /PDF.*Tentative Release Planning.*Confluence.*Word/);
+  }
 });
 
 test('a standalone month-first date is not mistaken for a release heading',()=>{

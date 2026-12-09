@@ -15,7 +15,7 @@
       </div>
       <button type="button" class="panel-nav-mobile" v-show="activeTab !== 'home' && !primaryNavigationTools.some(tool => tool.id === activeTab)" :aria-expanded="workspacePickerOpen" aria-controls="workspace-picker" @click="toggleMenu('all', $event)"><Icon :name="currentTool.icon"/><span><small>{{ currentGroup?.label || 'Your workspace' }}</small><strong>{{ currentTool.label }}</strong></span><Icon name="chevron"/></button>
       <button type="button" class="panel-live-clusters" :class="{'has-live-clusters': liveClusters > 0, 'is-stale': !!refreshError}" :aria-current="activeTab === 'clusters' ? 'page' : undefined" :title="clusterStatusTitle" :aria-label="`${clusterStatusTitle} Open Clusters.`" @click="navigate('clusters')"><span class="panel-live-dot" aria-hidden="true"></span><span>{{ clusterStatusLoading ? 'Clusters …' : `Live clusters ${liveClusters}` }}</span><small v-if="startingClusters">+{{ startingClusters }} starting</small><span v-if="refreshError" aria-hidden="true">?</span></button>
-      <button type="button" class="panel-nav-search" aria-label="Find a workspace" :aria-keyshortcuts="isMac ? 'Meta+j' : 'Control+j'" :aria-expanded="menu === 'all'" aria-controls="workspace-picker" @click="toggleMenu('all', $event)"><Icon name="search"/><span>Jump to…</span><kbd>{{ isMac ? '⌘' : 'Ctrl' }} J</kbd><span v-if="busyStatusAnnouncement" class="tab-status tab-status--busy panel-mobile-activity" aria-hidden="true"></span></button>
+      <button type="button" class="panel-nav-search" aria-label="Find a workspace" :aria-keyshortcuts="isMac ? 'Meta+j' : 'Control+j'" :aria-expanded="nativePickerOpen || menu === 'all'" :aria-controls="nativePickerOpen ? undefined : 'workspace-picker'" @click="jumpToWorkspace($event.currentTarget)"><Icon name="search"/><span>Jump to…</span><kbd>{{ isMac ? '⌘' : 'Ctrl' }} J</kbd><span v-if="busyStatusAnnouncement" class="tab-status tab-status--busy panel-mobile-activity" aria-hidden="true"></span></button>
       <button type="button" class="panel-nav-anchor panel-nav-connect" aria-label="AI connections" title="AI connections"
         aria-haspopup="dialog" :aria-expanded="menu === 'ai'" aria-controls="runway-ai-connection"
         @click="toggleMenu('ai', $event)"><Icon name="plug"/><span class="panel-nav-connect-label">AI<span class="panel-nav-connect-detail"> connections</span></span></button>
@@ -77,6 +77,7 @@ const clusterStatusTitle = computed(() => clusterStatusLoading.value ? 'Checking
 function backToCluster() {if(!clusterReturnContext.value){navigate('clusters');return;}menu.value='';returnToCluster();}
 const tabs = navigationGroups.flatMap(group => group.tabs);
 const navigation = ref(null), searchInput = ref(null), menu = ref(''), query = ref('');
+const nativePickerOpen = ref(false);
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
 const currentGroup = computed(() => navigationGroup(activeTab.value));
 const currentTool = computed(() => workspaceTool(activeTab.value) || {id:'home',label:'Home',icon:'home'});
@@ -97,6 +98,32 @@ function openMenu(id, target) {
   });
 }
 function toggleMenu(id, event) { if (menu.value === id) dismissMenu(); else openMenu(id, event.currentTarget); }
+async function jumpToWorkspace(target) {
+  if (nativePickerOpen.value) return;
+  if (menu.value === 'all') return dismissMenu();
+  const picker = window.go?.main?.WorkspacePicker;
+  if (typeof picker?.Choose !== 'function') return openMenu('all', target);
+
+  const workspaces = matchingNavigationGroups('', 'all').flatMap(group => group.tabs.map(tab => ({
+    id: tab.id, label: tab.label, description: tab.description, group: group.title,
+    keywords: tab.keywords, kind: tab.kind, icon: tab.icon, status: tabStatus(tab.id).label,
+  })));
+  const trigger = target || navigation.value.querySelector('.panel-nav-search');
+  menu.value = '';
+  nativePickerOpen.value = true;
+  let selected;
+  try {
+    selected = await picker.Choose({ current: activeTab.value, workspaces });
+  } catch {
+    // A desktop build may have bindings but be unable to present the sheet.
+  } finally {
+    nativePickerOpen.value = false;
+  }
+  if (!navigation.value) return;
+  if (selected === '') return trigger?.focus({ preventScroll: true });
+  if (workspaces.some(tab => tab.id === selected)) return navigate(selected);
+  openMenu('all', trigger);
+}
 function dismissMenu() { if (!menu.value) return; menu.value = ''; opener?.focus({preventScroll:true}); window.scrollTo({top:openerScroll,behavior:'instant'}); }
 function escapeMenu(event) {
   if (!menu.value || event.defaultPrevented || isComposingKey(event)) return;
@@ -139,7 +166,7 @@ function shortcut(event) {
     event.preventDefault();
     if (event.repeat) return;
     if (workspacePickerOpen.value) dismissMenu();
-    else openMenu('all', menu.value ? opener : document.activeElement);
+    else jumpToWorkspace(menu.value ? opener : document.activeElement);
   }
 }
 onMounted(() => { document.addEventListener('pointerdown', outsidePointer); document.addEventListener('focusin', outsideFocus); document.addEventListener('keydown', shortcut); });

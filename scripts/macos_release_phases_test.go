@@ -41,9 +41,16 @@ func TestMacOSReleaseResumesNotarization(t *testing.T) {
 		t.Helper()
 		write(bin, name, "#!/bin/bash\nset -eu\n"+body)
 	}
-	for _, name := range []string{"npm", "codesign", "spctl", "rsync"} {
+	for _, name := range []string{"npm", "spctl", "rsync"} {
 		shim(name, "exit 0")
 	}
+	shim("codesign", `target="${!#}"
+if [[ "$1" == --force && "$target" == */libRunwayDesktop.dylib ]]; then
+  [[ " $* " == *" --options runtime --sign $RANCHER_RUNWAY_SIGNING_IDENTITY --timestamp "* ]]
+  echo signed >> "$target"
+elif [[ "$1" == --force && "$target" == *.app ]]; then
+  grep -qx signed "$target/Contents/Frameworks/libRunwayDesktop.dylib"
+fi`)
 	shim("go", `while [[ $# -gt 0 ]]; do
   if [[ "$1" == -o ]]; then echo executable > "$2"; exit; fi
   shift
@@ -63,6 +70,9 @@ printf 'disk image\n' > "$output"`)
 	const dmgID = "22222222-2222-4222-8222-222222222222"
 	shim("xcrun", `printf '%s\n' "$*" >> "$TRACE"
 case "$1 $2" in
+  '--sdk macosx')
+    [[ "$3" == swiftc ]]
+    echo executable > "${!#}" ;;
   'notarytool submit')
     case "$RANCHER_RUNWAY_RELEASE_PHASE" in
       submit-app) id=$APP_ID; artifact=app.zip ;;
@@ -104,6 +114,11 @@ esac`)
 		}
 	}
 	run("submit-app", "", true)
+	for _, arch := range []string{"arm64", "x86_64"} {
+		if !strings.Contains(read(filepath.Dir(trace), "trace"), "-target "+arch+"-apple-macosx12.0 ") {
+			t.Fatalf("release did not compile the Swift library for %s", arch)
+		}
+	}
 	if read(state, "app-id") != appID {
 		t.Fatal("app submission ID was not saved")
 	}
@@ -132,8 +147,8 @@ esac`)
 		t.Fatalf("expected exactly one submission per artifact across retries:\n%s", calls)
 	}
 	contents, err := exec.Command("unzip", "-Z1", filepath.Join(dist, "Rancher-Runway-0.1.0-macOS-universal.zip")).Output()
-	if err != nil || !strings.Contains(string(contents), "Rancher Runway.app/ticket\n") {
-		t.Fatalf("published ZIP missing stapled app: %v\n%s", err, contents)
+	if err != nil || !strings.Contains(string(contents), "Rancher Runway.app/ticket\n") || !strings.Contains(string(contents), "Rancher Runway.app/Contents/Frameworks/libRunwayDesktop.dylib\n") {
+		t.Fatalf("published ZIP missing stapled app or Swift library: %v\n%s", err, contents)
 	}
 	cmd := exec.Command("shasum", "-a", "256", "-c", checksums)
 	cmd.Dir = dist

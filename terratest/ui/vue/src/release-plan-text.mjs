@@ -15,7 +15,7 @@ export function confluencePlanText(raw){
    html=new TextDecoder(headers.match(/charset\s*=\s*"?([^"\s;]+)/i)?.[1]||'utf-8').decode(new Uint8Array(bytes));
   }else if(/Content-Transfer-Encoding:\s*base64/i.test(headers))html=new TextDecoder().decode(Uint8Array.from(atob(html.replace(/\s/g,'')),c=>c.charCodeAt(0)));
  }
- if(!/<(?:html|body|table)\b/i.test(html))throw new Error('This is a binary .doc file. Use a Confluence Word export, DOCX, or PDF instead.');
+ if(!/<(?:html|body|table)\b/i.test(html))throw new Error('This is a binary .doc file. Download the Tentative Release Planning document from Confluence as a Word export and upload it here.');
  const text=html.replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi,'').replace(/<!--[\s\S]*?-->/g,'')
   .replace(/<h[1-6]\b[^>]*>/gi,'\n## ').replace(/<\/(?:h[1-6]|p|div|tr|td|th|li|ul|ol)>|<br\b[^>]*>/gi,'\n')
   .replace(/<[^>]*>/g,'').replace(/&(#x[0-9a-f]+|#\d+|nbsp|amp|lt|gt|quot|apos);/gi,(_,entity)=>{

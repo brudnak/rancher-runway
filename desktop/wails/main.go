@@ -32,6 +32,7 @@ func main() {
 		AssetServer: &assetserver.Options{
 			Handler: app,
 		},
+		Bind:             desktopPickerBindings(),
 		BackgroundColour: &options.RGBA{R: 15, G: 18, B: 24, A: 1},
 		SingleInstanceLock: &options.SingleInstanceLock{
 			UniqueId: buildinfo.DesktopBundleID,

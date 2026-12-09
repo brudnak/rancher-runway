@@ -2,6 +2,11 @@ import { confluencePlanText } from './release-plan-text.mjs';
 
 export async function readPlanFile(file) {
   const extension = file.name.split('.').pop().toLowerCase();
+  const exportHint = 'Download the Tentative Release Planning document from Confluence as a Word export and upload it here.';
+  if (extension === 'pdf' || file.type.split(';')[0] === 'application/pdf' ||
+      /^\s*%PDF-/.test(await file.slice(0, 1024).text())) {
+    throw new Error('PDF files are unsupported. ' + exportHint);
+  }
   switch (extension) {
     case 'txt':
     case 'md':
@@ -16,11 +21,7 @@ export async function readPlanFile(file) {
       const { readDOCX } = await import('./release-plan-docx.mjs');
       return readDOCX(file);
     }
-    case 'pdf': {
-      const { readPDF } = await import('./release-plan-pdf.mjs');
-      return readPDF(file);
-    }
     default:
-      throw new Error('Choose a Confluence Word export, DOCX, PDF, or text file.');
+      throw new Error(exportHint);
   }
 }

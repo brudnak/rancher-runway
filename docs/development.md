@@ -50,6 +50,12 @@ Development Wails builds store the checkout path in ignored local build hints.
 Release builds instead stage checksum-verified, versioned runtime assets in Application
 Support and do not depend on the checkout.
 
+The macOS workspace picker lives in `desktop/macos/WorkspacePicker.swift`.
+Both build paths compile it into the app's Frameworks directory with the same
+architectures as the executable. The panel passes its workspace catalog and
+activity labels through a Wails binding and handles navigation when the sheet
+returns a selection. Browser sessions use the picker in `ControlPanelTabs.vue`.
+
 For a side-by-side macOS preview, build both the desktop executable and its lifecycle
 worker with the `runway_preview` Go build tag. The preview uses the bundle ID
 `com.brudnak.rancher-runway.preview` and keeps its managed workspace under

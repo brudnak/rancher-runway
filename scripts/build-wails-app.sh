@@ -128,4 +128,8 @@ fi
   RANCHER_RUNWAY_REPO="${repo_root}" HA_RANCHER_REPO="${repo_root}" "${wails_bin}" build -skipembedcreate -ldflags "${build_ldflags}"
 )
 
-echo "Built ${repo_root}/desktop/wails/build/bin/Rancher Runway.app"
+SWIFT_MODULECACHE_PATH="${SWIFT_MODULECACHE_PATH:-${built_app%/*}/swift-module-cache}" \
+  bash "${repo_root}/scripts/build-macos-desktop-library.sh" "${built_app}" 12.0 --force --sign -
+codesign --force --sign - "${built_app}"
+codesign --verify --deep --strict "${built_app}"
+echo "Built ${built_app}"

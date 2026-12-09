@@ -48,7 +48,6 @@ type controlPanelStaticAsset struct {
 var controlPanelStaticAssets = map[string]controlPanelStaticAsset{
 	"/static/release_plan_import.js":           {ContentType: "application/javascript; charset=utf-8", Body: ui.ReleasePlanImportJS},
 	"/static/plan-import/release-plan-docx.js": {ContentType: "application/javascript; charset=utf-8", Body: ui.ReleasePlanDOCXJS},
-	"/static/plan-import/release-plan-pdf.js":  {ContentType: "application/javascript; charset=utf-8", Body: ui.ReleasePlanPDFJS},
 	"/static/control_panel.css": {
 		ContentType: "text/css; charset=utf-8",
 		Body:        ui.ControlPanelCSS,

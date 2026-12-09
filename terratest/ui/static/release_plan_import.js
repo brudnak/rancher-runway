@@ -13,7 +13,7 @@ function e(e) {
 			t = new TextDecoder(a.match(/charset\s*=\s*"?([^"\s;]+)/i)?.[1] || "utf-8").decode(new Uint8Array(e));
 		} else /Content-Transfer-Encoding:\s*base64/i.test(a) && (t = new TextDecoder().decode(Uint8Array.from(atob(t.replace(/\s/g, "")), (e) => e.charCodeAt(0))));
 	}
-	if (!/<(?:html|body|table)\b/i.test(t)) throw Error("This is a binary .doc file. Use a Confluence Word export, DOCX, or PDF instead.");
+	if (!/<(?:html|body|table)\b/i.test(t)) throw Error("This is a binary .doc file. Download the Tentative Release Planning document from Confluence as a Word export and upload it here.");
 	return t.replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, "").replace(/<!--[\s\S]*?-->/g, "").replace(/<h[1-6]\b[^>]*>/gi, "\n## ").replace(/<\/(?:h[1-6]|p|div|tr|td|th|li|ul|ol)>|<br\b[^>]*>/gi, "\n").replace(/<[^>]*>/g, "").replace(/&(#x[0-9a-f]+|#\d+|nbsp|amp|lt|gt|quot|apos);/gi, (e, t) => {
 		if (t[0] === "#") {
 			let e = t[1].toLowerCase() === "x" ? parseInt(t.slice(2), 16) : Number(t.slice(1));
@@ -32,7 +32,9 @@ function e(e) {
 //#endregion
 //#region terratest/ui/vue/src/release-plan-import.mjs
 async function t(t) {
-	switch (t.name.split(".").pop().toLowerCase()) {
+	let n = t.name.split(".").pop().toLowerCase();
+	if (n === "pdf" || t.type.split(";")[0] === "application/pdf" || /^\s*%PDF-/.test(await t.slice(0, 1024).text())) throw Error("PDF files are unsupported. Download the Tentative Release Planning document from Confluence as a Word export and upload it here.");
+	switch (n) {
 		case "txt":
 		case "md": return t.text();
 		case "doc":
@@ -44,11 +46,7 @@ async function t(t) {
 			let { readDOCX: e } = await import("./plan-import/release-plan-docx.js");
 			return e(t);
 		}
-		case "pdf": {
-			let { readPDF: e } = await import("./plan-import/release-plan-pdf.js");
-			return e(t);
-		}
-		default: throw Error("Choose a Confluence Word export, DOCX, PDF, or text file.");
+		default: throw Error("Download the Tentative Release Planning document from Confluence as a Word export and upload it here.");
 	}
 }
 //#endregion

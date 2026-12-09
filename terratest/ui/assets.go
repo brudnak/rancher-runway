@@ -41,8 +41,5 @@ var ReleasePlanImportJS string
 //go:embed static/plan-import/release-plan-docx.js
 var ReleasePlanDOCXJS string
 
-//go:embed static/plan-import/release-plan-pdf.js
-var ReleasePlanPDFJS string
-
 //go:embed runway-capabilities.json
 var RunwayCapabilitiesJSON string

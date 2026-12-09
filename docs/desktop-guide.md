@@ -180,8 +180,9 @@ recent package list to open a package overview.
 The navigation groups workspaces into **Deploy & operate**, **Investigate**, and
 **Local tools**, using the same catalog as Home. Open a group to browse its tools,
 or use **Jump to…** (`⌘J` on macOS, `Ctrl+J` elsewhere) to search every workspace
-by name or task. Arrow keys move through results; Enter opens a workspace and
-Escape returns to where you were. Running-operation markers remain visible on
+by name or task. In the macOS app this opens a native search sheet. Use the
+arrow keys to select a result, Return to open it, or Escape to return to your work.
+Running-operation markers remain visible on
 their group while you work elsewhere. Narrow windows use a compact workspace
 picker instead of a horizontally scrolling tab bar.
 
