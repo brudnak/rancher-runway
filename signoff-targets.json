@@ -1,19 +1,10 @@
 {
   "targets": [
     {
-      "rancher_version": "v2.16.0-6800cab-head"
+      "rancher_version": "v2.16.1-7595f3e-head"
     },
     {
-      "rancher_version": "v2.15.4-0a802dd-head"
-    },
-    {
-      "rancher_version": "v2.14.8-6c8c95c-head"
-    },
-    {
-      "rancher_version": "v2.13.12-39d4792-head"
-    },
-    {
-      "rancher_version": "v2.12.16-285f920-head"
+      "rancher_version": "v2.12.17-32bf360-head"
     }
   ]
 }
