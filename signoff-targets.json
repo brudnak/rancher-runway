@@ -1,7 +1,7 @@
 {
   "targets": [
     {
-      "rancher_version": "v2.16.1-514e98f-head"
+      "rancher_version": "v2.15.5-c633a09-head"
     }
   ]
 }
