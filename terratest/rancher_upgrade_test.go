@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"github.com/brudnak/ha-rancher-rke2/internal/imagelookup"
 	"log"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -39,6 +40,10 @@ func TestHAUpgradeRancher(t *testing.T) {
 	}
 	if err := applyRancherUpgradeDistroFromEnv(); err != nil {
 		t.Fatalf("Rancher upgrade distro preflight failed: %v", err)
+	}
+	// Upgrades run in a separate process with the original Actions secrets.
+	if err := prepareDockerHubCredentialsForProvisioning(http.DefaultClient); err != nil {
+		t.Fatalf("Docker Hub credential preflight failed before Rancher upgrade: %v", err)
 	}
 	if err := validateRancherWebhookImage(configuredRancherWebhookImage()); err != nil {
 		t.Fatalf("Rancher webhook image preflight failed: %v", err)

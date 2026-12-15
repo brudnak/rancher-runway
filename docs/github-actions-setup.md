@@ -67,8 +67,14 @@ does not print or upload the backend names.
 | `OWNER_LAST_NAME` | yes | Last name used in AWS `Owner` tags. |
 | `RANCHER_BOOTSTRAP_PASSWORD` | yes | Initial Rancher admin password rendered into generated `tool-config.yml`. |
 | `LINODE_TOKEN` | yes for downstream lanes | Valid Linode token with Linodes read/write access, used by Rancher to create and delete the disposable downstream K3s node. |
-| `DOCKERHUB_USERNAME` | optional | Docker Hub auth for RKE2 pulls when needed. Rejected credentials fall back to anonymous pulls rather than being installed on the nodes. |
-| `DOCKERHUB_PASSWORD` | optional | Docker Hub auth for RKE2 pulls when needed. Rejected credentials fall back to anonymous pulls rather than being installed on the nodes. |
+| `DOCKERHUB_USERNAME` | optional | Docker ID for image lookup and node pulls. |
+| `DOCKERHUB_PASSWORD` | optional | Read-only Docker Hub access token for that Docker ID. |
+
+Set both Docker Hub secrets in `rancher-signoff` or leave both unset for public
+images. Setup and upgrade each validate credentials before resolving images.
+A 401 or 403 from the Docker Hub token check clears the pair for that process
+and allows anonymous pulls. Rate limits and other unexpected responses stop
+the run. The requested server and agent must still pass image verification.
 
 Downstream lanes validate `LINODE_TOKEN` with a read-only request to the
 authenticated Linode instances API before setting up Rancher infrastructure.

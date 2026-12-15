@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"net/http"
 	"os"
 	"sync"
 	"testing"
@@ -24,6 +25,11 @@ func TestHaSetup(t *testing.T) {
 	if isLinodeDockerDeployment() {
 		runLinodeDockerSetup(t)
 		return
+	}
+	// Both setup paths resolve images before provisioning. Load profile values
+	// once so rejected credentials cannot be restored after the Docker Hub check.
+	if err := prepareRancherSetupCredentials(http.DefaultClient); err != nil {
+		t.Fatalf("Credential preflight failed before Rancher image resolution: %v", err)
 	}
 	if isHostedTenantK3SDeployment() {
 		runHostedTenantSetup(t)
@@ -82,14 +88,8 @@ func runHARKE2Setup(t *testing.T) {
 		t.Fatalf("Webhook image preflight failed before provisioning infrastructure: %v", err)
 	}
 
-	if err := validateSecretEnvironment(); err != nil {
-		t.Fatalf("Secret environment preflight failed before provisioning infrastructure: %v", err)
-	}
 	if err := validateConfiguredAWSEC2KeyPair(); err != nil {
 		t.Fatalf("AWS EC2 key pair preflight failed before provisioning infrastructure: %v", err)
-	}
-	if err := prepareDockerHubCredentialsForProvisioning(); err != nil {
-		t.Fatalf("Docker Hub credential preflight failed before provisioning infrastructure: %v", err)
 	}
 
 	if err := validatePinnedRKE2InstallerChecksum(resolvedPlans); err != nil {

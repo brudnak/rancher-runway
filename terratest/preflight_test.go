@@ -4,7 +4,6 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,6 +12,8 @@ import (
 	"testing"
 
 	"github.com/brudnak/ha-rancher-rke2/terratest/settings"
+	"github.com/google/go-containerregistry/pkg/authn"
+	"github.com/google/go-containerregistry/pkg/name"
 )
 
 func TestHelmRepoAliasFromCommand(t *testing.T) {
@@ -157,60 +158,93 @@ func TestHelm4InstallServerSideBooleanPreservesReleaseAndValues(t *testing.T) {
 	}
 }
 
-func TestPrepareDockerHubCredentialsForProvisioningKeepsAcceptedCredentials(t *testing.T) {
-	t.Setenv("DOCKERHUB_USERNAME", "valid-user")
-	t.Setenv("DOCKERHUB_PASSWORD", "valid-token")
+func TestRegressionDockerHubCredentialsBeforeImageLookup(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		status    int
+		anonymous bool
+		wantErr   string
+	}{
+		{"accepted", http.StatusOK, false, ""},
+		{"unauthorized", http.StatusUnauthorized, true, ""},
+		{"forbidden", http.StatusForbidden, true, ""},
+		{"rate limit", http.StatusTooManyRequests, false, "HTTP 429"},
+		{"registry unavailable", http.StatusServiceUnavailable, false, "HTTP 503"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv("AWS_ACCESS_KEY_ID", "test")
+			t.Setenv("AWS_SECRET_ACCESS_KEY", "test")
+			t.Setenv("DOCKERHUB_USERNAME", "")
+			t.Setenv("DOCKERHUB_PASSWORD", "")
+			profile := "export DOCKERHUB_USERNAME=fixture-user\nexport DOCKERHUB_PASSWORD=fixture-token\n"
+			if err := os.WriteFile(filepath.Join(home, ".zprofile"), []byte(profile), 0600); err != nil {
+				t.Fatal(err)
+			}
 
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		username, password, ok := r.BasicAuth()
-		if !ok || username != "valid-user" || password != "valid-token" {
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
-			return
-		}
-		w.WriteHeader(http.StatusOK)
-	}))
-	t.Cleanup(server.Close)
+			calls := 0
+			client := &http.Client{Transport: rancherPlanRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+				calls++
+				user, token, ok := r.BasicAuth()
+				if r.URL.String() != dockerHubPullTokenURL || !ok || user != "fixture-user" || token != "fixture-token" {
+					t.Fatal("expected the configured credentials on the Docker Hub token check")
+				}
+				return &http.Response{StatusCode: tc.status, Body: http.NoBody}, nil
+			})}
+			err := prepareRancherSetupCredentials(client)
+			if calls != 1 {
+				t.Fatalf("token checks = %d, want 1", calls)
+			}
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("error = %v, want error containing %q", err, tc.wantErr)
+			}
+			for _, key := range []string{"DOCKERHUB_USERNAME", "DOCKERHUB_PASSWORD"} {
+				if (os.Getenv(key) == "") != tc.anonymous {
+					t.Fatalf("unexpected credential state for %s", key)
+				}
+			}
+			if err != nil {
+				return
+			}
 
-	if err := prepareDockerHubCredentialsForProvisioningWithClient(server.Client(), server.URL); err != nil {
-		t.Fatalf("credential preparation failed: %v", err)
-	}
-	if os.Getenv("DOCKERHUB_USERNAME") != "valid-user" || os.Getenv("DOCKERHUB_PASSWORD") != "valid-token" {
-		t.Fatal("accepted Docker Hub credentials were unexpectedly cleared")
+			for _, image := range []string{"rancher-server", "rancher-agent"} {
+				repo, err := name.NewRepository("index.docker.io/rancher/" + image)
+				if err != nil {
+					t.Fatal(err)
+				}
+				cred, err := (preferredRancherImageKeychain{}).Resolve(repo)
+				if err != nil || (cred == authn.Anonymous) != tc.anonymous {
+					t.Fatalf("unexpected Docker Hub authentication for %s: %v", image, err)
+				}
+			}
+		})
 	}
 }
 
-func TestPrepareDockerHubCredentialsForProvisioningDropsRejectedCredentials(t *testing.T) {
-	t.Setenv("DOCKERHUB_USERNAME", "expired-user")
+func TestRegressionDockerHubUpgradeCredentials(t *testing.T) {
+	t.Setenv("DOCKERHUB_USERNAME", "")
+	t.Setenv("DOCKERHUB_PASSWORD", "")
+	if err := prepareDockerHubCredentialsForProvisioning(nil); err != nil {
+		t.Fatalf("public pulls must not need a token check: %v", err)
+	}
+	t.Setenv("DOCKERHUB_USERNAME", "fixture-user")
+	if err := prepareDockerHubCredentialsForProvisioning(nil); err == nil || !strings.Contains(err.Error(), "set both") {
+		t.Fatal("incomplete credentials should stop the upgrade")
+	}
 	t.Setenv("DOCKERHUB_PASSWORD", "expired-token")
-
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
-	}))
-	t.Cleanup(server.Close)
-
-	if err := prepareDockerHubCredentialsForProvisioningWithClient(server.Client(), server.URL); err != nil {
-		t.Fatalf("credential preparation failed: %v", err)
+	client := &http.Client{Transport: rancherPlanRoundTripFunc(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusUnauthorized, Body: http.NoBody}, nil
+	})}
+	if err := prepareDockerHubCredentialsForProvisioning(client); err != nil {
+		t.Fatal(err)
 	}
 	if os.Getenv("DOCKERHUB_USERNAME") != "" || os.Getenv("DOCKERHUB_PASSWORD") != "" {
-		t.Fatal("rejected Docker Hub credentials must be cleared before writing RKE2 registries.yaml")
-	}
-}
-
-func TestPrepareDockerHubCredentialsForProvisioningFailsOnIndeterminateResponse(t *testing.T) {
-	t.Setenv("DOCKERHUB_USERNAME", "valid-user")
-	t.Setenv("DOCKERHUB_PASSWORD", "valid-token")
-
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		http.Error(w, "rate limited", http.StatusTooManyRequests)
-	}))
-	t.Cleanup(server.Close)
-
-	err := prepareDockerHubCredentialsForProvisioningWithClient(server.Client(), server.URL)
-	if err == nil || !strings.Contains(err.Error(), "HTTP 429") {
-		t.Fatalf("expected indeterminate Docker Hub response to fail clearly, got %v", err)
-	}
-	if os.Getenv("DOCKERHUB_USERNAME") == "" || os.Getenv("DOCKERHUB_PASSWORD") == "" {
-		t.Fatal("indeterminate validation must not silently clear configured credentials")
+		t.Fatal("upgrade must discard the rejected pair before resolving images")
 	}
 }
 

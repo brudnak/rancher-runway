@@ -480,7 +480,7 @@ type preferredRancherImageKeychain struct{}
 func (preferredRancherImageKeychain) Resolve(resource authn.Resource) (authn.Authenticator, error) {
 	registry := imagelookup.RegistryForDisplay(resource.RegistryStr())
 	username := strings.TrimSpace(os.Getenv("DOCKERHUB_USERNAME"))
-	password := os.Getenv("DOCKERHUB_PASSWORD")
+	password := strings.TrimSpace(os.Getenv("DOCKERHUB_PASSWORD"))
 	if registry == "docker.io" && username != "" && password != "" {
 		return authn.FromConfig(authn.AuthConfig{Username: username, Password: password}), nil
 	}

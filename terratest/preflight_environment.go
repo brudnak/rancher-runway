@@ -79,11 +79,14 @@ func validateSecretEnvironment() error {
 
 const dockerHubPullTokenURL = "https://auth.docker.io/token?service=registry.docker.io&scope=repository:rancher/rancher:pull"
 
-func prepareDockerHubCredentialsForProvisioning() error {
-	return prepareDockerHubCredentialsForProvisioningWithClient(http.DefaultClient, dockerHubPullTokenURL)
+func prepareRancherSetupCredentials(client *http.Client) error {
+	if err := validateSecretEnvironment(); err != nil {
+		return err
+	}
+	return prepareDockerHubCredentialsForProvisioning(client)
 }
 
-func prepareDockerHubCredentialsForProvisioningWithClient(client *http.Client, tokenURL string) error {
+func prepareDockerHubCredentialsForProvisioning(client *http.Client) error {
 	username := strings.TrimSpace(os.Getenv("DOCKERHUB_USERNAME"))
 	password := strings.TrimSpace(os.Getenv("DOCKERHUB_PASSWORD"))
 	if username == "" && password == "" {
@@ -95,7 +98,7 @@ func prepareDockerHubCredentialsForProvisioningWithClient(client *http.Client, t
 
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	accepted, err := dockerHubCredentialsAccepted(ctx, client, tokenURL, username, password)
+	accepted, err := dockerHubCredentialsAccepted(ctx, client, username, password)
 	if err != nil {
 		return fmt.Errorf("validate Docker Hub credentials before provisioning: %w", err)
 	}
@@ -114,11 +117,11 @@ func prepareDockerHubCredentialsForProvisioningWithClient(client *http.Client, t
 	return nil
 }
 
-func dockerHubCredentialsAccepted(ctx context.Context, client *http.Client, tokenURL, username, password string) (bool, error) {
+func dockerHubCredentialsAccepted(ctx context.Context, client *http.Client, username, password string) (bool, error) {
 	if client == nil {
 		return false, fmt.Errorf("Docker Hub HTTP client is nil")
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, tokenURL, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, dockerHubPullTokenURL, nil)
 	if err != nil {
 		return false, err
 	}
