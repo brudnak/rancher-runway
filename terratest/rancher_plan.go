@@ -49,7 +49,7 @@ func prepareRancherConfiguration(totalHAs int) ([]*RancherResolvedPlan, error) {
 		if err != nil {
 			return nil, err
 		}
-		return preflightRancherAssets(plans)
+		return preflightRancherAssets(plans, rancherHelmOperationInstall)
 	case "auto":
 		plans, err := resolveAutoRancherPlans(totalHAs)
 		if err != nil {
@@ -61,7 +61,7 @@ func prepareRancherConfiguration(totalHAs int) ([]*RancherResolvedPlan, error) {
 			helmCommands = append(helmCommands, plan.HelmCommands...)
 		}
 		viper.Set("rancher.helm_commands", helmCommands)
-		return preflightRancherAssets(plans)
+		return preflightRancherAssets(plans, rancherHelmOperationInstall)
 	default:
 		return nil, fmt.Errorf("unsupported rancher.mode %q", mode)
 	}

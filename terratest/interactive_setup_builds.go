@@ -149,6 +149,8 @@ type setupBuildDetails struct {
 	OSSRevision     string              `json:"ossRevision"`
 	Moving          bool                `json:"moving"`
 	Charts          map[string]string   `json:"charts"`
+	CatalogBranch   string              `json:"catalogBranch,omitempty"`
+	ChartWarning    string              `json:"chartWarning,omitempty"`
 	CatalogImage    string              `json:"catalogImage,omitempty"`
 	ChartRevision   string              `json:"chartRevision,omitempty"`
 	CatalogStatus   string              `json:"catalogStatus,omitempty"`
@@ -259,7 +261,26 @@ func inspectSetupBuild(ctx context.Context, ref string, images systemChartImageL
 		}
 		result.AgentReference = agentRef
 	}
-	result.Charts, _ = rancherSystemChartRequirements(ctx, image, env, images, catalog, false)
+	// The server normally fetches charts online, even when its Helm chart
+	// also installs an assets container. Review the actual default branch.
+	// The rendered deployment gets a fresh check after the user selects it.
+	exact := isCommitHeadRancherVersion(imagelookup.NormalizeVersionInput(tag))
+	external := exact && !opts.docker && env["CATTLE_SYSTEM_CATALOG"] != "bundled"
+	var branch string
+	result.Charts, branch = rancherSystemChartRequirements(ctx, image, env, images, catalog, external)
+	if external && branch != "" {
+		// This optional preview must not hold up build selection on a slow mirror.
+		ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+		defer cancel()
+		result.CatalogBranch = branch
+		revision, err := externalSystemChartRevision(ctx, systemChartRepository(env), branch)
+		if err != nil {
+			result.CatalogStatus = "Could not verify the external catalog. Runway will check again when resolving the plan."
+			return result, nil
+		}
+		result.readChartCatalog(ctx, revision, catalog)
+		return result, nil
+	}
 
 	// The selected Helm chart determines the deployment's assets. Only compare
 	// with an identified catalog, and report exactly which image supplied it.
@@ -281,11 +302,21 @@ func inspectSetupBuild(ctx context.Context, ref string, images systemChartImageL
 		result.CatalogStatus = "The image did not publish a pinned chart index."
 		return result, nil
 	}
+	result.readChartCatalog(ctx, revision, catalog)
+	return result, nil
+}
+
+func (result *setupBuildDetails) readChartCatalog(ctx context.Context, revision string, catalog *helmLabCatalogService) {
 	result.ChartRevision = revision
 	index, err := readSystemChartIndex(ctx, revision, catalog)
 	if err != nil {
 		result.CatalogStatus = "Could not read the pinned chart index."
-		return result, nil
+		return
+	}
+	if result.CatalogBranch != "" {
+		if mismatch := missingSystemCharts(index, result.Charts, result.Reference, result.CatalogBranch, revision); mismatch != nil {
+			result.ChartWarning = mismatch.warning(ctx, catalog)
+		}
 	}
 	result.CatalogVersions = make(map[string][]string, len(result.Charts))
 	for chart := range result.Charts {
@@ -295,7 +326,6 @@ func inspectSetupBuild(ctx context.Context, ref string, images systemChartImageL
 		}
 		result.CatalogVersions[chart] = versions
 	}
-	return result, nil
 }
 
 func (s *interactiveServer) handleRancherBuilds(w http.ResponseWriter, r *http.Request) {

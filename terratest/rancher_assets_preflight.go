@@ -18,7 +18,7 @@ import (
 
 // Inspect the images Helm will actually install. A head image can use a GA
 // chart, and that chart's assets tag can differ from the server build's default.
-func preflightRancherAssets(plans []*RancherResolvedPlan) ([]*RancherResolvedPlan, error) {
+func preflightRancherAssets(plans []*RancherResolvedPlan, operation string) ([]*RancherResolvedPlan, error) {
 	service := newPreferredRancherImageLookupService()
 	defer service.CloseIdleConnections()
 	catalog := &helmLabCatalogService{}
@@ -26,7 +26,7 @@ func preflightRancherAssets(plans []*RancherResolvedPlan) ([]*RancherResolvedPla
 		for _, command := range plan.HelmCommands {
 			kubeVersion := helmKubeVersionFromRKE2Version(cmp.Or(plan.RecommendedK3SVersion, plan.RecommendedRKE2Version))
 			ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
-			summary, mismatch := checkPlannedRancherAssets(ctx, command, kubeVersion, service, catalog, plan)
+			summary, mismatch := checkPlannedRancherAssets(ctx, command, kubeVersion, service, catalog, plan, operation)
 			cancel()
 			if mismatch != nil {
 				return nil, fmt.Errorf("Rancher %d chart preflight: %w", i+1, mismatch)
@@ -43,7 +43,7 @@ type systemChartImageLookup interface {
 	FetchSourceBuildYAML(context.Context, imagelookup.SourceBuildYAMLRequest) (imagelookup.SourceBuildYAMLResponse, error)
 }
 
-func checkPlannedRancherAssets(ctx context.Context, command, kubeVersion string, images systemChartImageLookup, catalog *helmLabCatalogService, plan *RancherResolvedPlan) (string, error) {
+func checkPlannedRancherAssets(ctx context.Context, command, kubeVersion string, images systemChartImageLookup, catalog *helmLabCatalogService, plan *RancherResolvedPlan, operation string) (string, error) {
 	pinned := plan != nil && (strings.Contains(plan.RancherImageTag, "@") || strings.Contains(plan.AgentImage, "@"))
 	unavailable := func(reason string) (string, error) {
 		if pinned {
@@ -73,7 +73,10 @@ func checkPlannedRancherAssets(ctx context.Context, command, kubeVersion string,
 	if deployment.assetsImage() == "" {
 		return "Unavailable: the rendered deployment has no separate rancher-assets image", nil
 	}
-	return compareRancherAssets(ctx, deployment, images, catalog)
+	// Only an unavailable chart version is advisory for an exact commit install.
+	// Render, registry and digest failures keep their existing policy.
+	warnOnly := operation == rancherHelmOperationInstall && explicitCommitInstall(plan, command, deployment.server().Image)
+	return compareRancherAssets(ctx, deployment, images, catalog, warnOnly)
 }
 
 func imageEnvironment(entries []string) map[string]string {
@@ -88,7 +91,7 @@ func imageEnvironment(entries []string) map[string]string {
 
 // A missing pin in the deployment's effective catalog is a mismatch.
 // Unavailable metadata is inconclusive and leaves verification to the cluster.
-func compareRancherAssets(ctx context.Context, deployment rancherDeployment, images systemChartImageLookup, catalog *helmLabCatalogService) (string, error) {
+func compareRancherAssets(ctx context.Context, deployment rancherDeployment, images systemChartImageLookup, catalog *helmLabCatalogService, warnOnly bool) (string, error) {
 	server := deployment.server()
 	assets := deployment.assetsImage()
 	inspect := func(ref string) (imagelookup.InspectResponse, error) {
@@ -123,10 +126,7 @@ func compareRancherAssets(ctx context.Context, deployment rancherDeployment, ima
 	// The assets init container runs in both modes. Only bundled mode fixes
 	// the runtime catalog to the charts commit in that image.
 	bundled := env["CATTLE_SYSTEM_CATALOG"] == "bundled"
-	repository := env["CATTLE_CHART_DEFAULT_URL"]
-	if repository == "" || repository == "https://git.rancher.io/" {
-		repository = packagedRancherChartsURL
-	}
+	repository := systemChartRepository(env)
 	if bundled && repository != packagedRancherChartsURL {
 		return "Inconclusive: the configured chart repository may differ from the packaged catalog", nil
 	}
@@ -156,29 +156,34 @@ func compareRancherAssets(ctx context.Context, deployment rancherDeployment, ima
 	if err != nil {
 		return fmt.Sprintf("Inconclusive: %s for %s", err, source), nil
 	}
-	var missing, unknown, verified []string
+	if mismatch := missingSystemCharts(index, pins, server.Image, source, revision); mismatch != nil {
+		if warnOnly {
+			return "Warning: " + mismatch.warning(ctx, catalog), nil
+		}
+		return "", mismatch
+	}
+	var unknown, verified []string
 	for chart, version := range pins {
 		if version == "" {
 			unknown = append(unknown, chart)
 			continue
 		}
-		pin := chart + "@" + version
-		if index.contains(chart, version) {
-			verified = append(verified, pin)
-		} else {
-			missing = append(missing, pin)
-		}
+		verified = append(verified, chart+"@"+version)
 	}
-	slices.Sort(missing)
 	slices.Sort(unknown)
 	slices.Sort(verified)
-	if len(missing) > 0 {
-		return "", fmt.Errorf("%s requires %s, missing from %s (rancher/charts %s). Select a Rancher build and chart catalog containing these versions", server.Image, strings.Join(missing, ", "), source, revision)
-	}
 	if len(unknown) > 0 {
 		return fmt.Sprintf("Inconclusive for %s: version pins unavailable for %s", server.Image, strings.Join(unknown, ", ")), nil
 	}
 	return fmt.Sprintf("Verified %s in %s (rancher/charts %s)", strings.Join(verified, ", "), source, revision), nil
+}
+
+func systemChartRepository(env map[string]string) string {
+	repository := env["CATTLE_CHART_DEFAULT_URL"]
+	if repository == "" || repository == "https://git.rancher.io/" {
+		return packagedRancherChartsURL
+	}
+	return repository
 }
 
 // Pin the branch advertised by the same repository Rancher will contact. A

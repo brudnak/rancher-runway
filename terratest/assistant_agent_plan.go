@@ -60,7 +60,11 @@ func (s *ControlPanelServer) AgentPlan(ctx context.Context, name string, raw jso
 			s.agentPlans.viewed = a.ReviewID
 			plans := []agentRow{}
 			for _, plan := range editor.plans {
-				plans = append(plans, agentRow{"server": plan.RancherImage + ":" + plan.RancherImageTag, "serverDigest": plan.RancherImageDigest, "agent": plan.AgentImage, "agentDigest": plan.AgentImageDigest, "chart": plan.ChartVersion, "kubernetes": plan.RecommendedRKE2Version})
+				row := agentRow{"server": plan.RancherImage + ":" + plan.RancherImageTag, "serverDigest": plan.RancherImageDigest, "agent": plan.AgentImage, "agentDigest": plan.AgentImageDigest, "chart": plan.ChartVersion, "kubernetes": plan.RecommendedRKE2Version}
+				if strings.HasPrefix(plan.SystemChartPreflight, "Warning: ") {
+					row["systemChartPreflight"] = plan.SystemChartPreflight
+				}
+				plans = append(plans, row)
 			}
 			out["plans"] = plans
 			out["target"] = "AWS HA"

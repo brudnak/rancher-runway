@@ -69,9 +69,16 @@ and checks the index at that commit. With `useBundledSystemChart=true` and
 the default chart repository, Runway checks the chart revision packaged in
 the rendered assets image.
 
-A version missing from the selected catalog stops the plan. The message names
-the server, catalog, revision, and missing versions, including Fleet's separate
-`fleet-crd` chart. Custom external repositories, settings supplied by cluster
+For a new install of an explicitly selected commit head such as
+`v2.16.1-83eabe0-head`, a missing system chart version triggers a warning.
+Runway keeps the exact build and lists the missing versions, catalog, and
+revision. If the catalog confirms a withdrawal, Runway includes the reason
+when it can verify it from the merged pull request. The install can proceed,
+but Rancher may fail readiness. Image and digest checks still apply.
+
+Missing versions still stop upgrades, release installs, and installs requested
+through moving aliases such as `2.16.1-head`, even when the alias resolves to
+a commit. Custom external repositories, settings supplied by cluster
 resources, and unavailable metadata leave the check inconclusive. In those
 cases Runway proceeds to runtime verification.
 Older charts without a separate assets image use runtime verification.

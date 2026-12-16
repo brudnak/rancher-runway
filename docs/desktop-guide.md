@@ -128,6 +128,13 @@ and enter the full reference. **Use moving tag** identifies an alias that can
 change before plan resolution. Linode uses the selected repository for all
 Docker rows.
 
+If you choose an exact commit head for a new install, a **System chart warning**
+identifies missing chart versions and any verified withdrawal reason. You can
+still select **Use this build** and approve the plan with that exact build.
+Image checks still apply, and Rancher may fail readiness if it cannot install
+a required chart. Missing versions still block upgrades, releases, and moving
+aliases. See [chart preflight and readiness](advanced-usage.md#rancher-system-chart-preflight-and-readiness).
+
 Import accepts a single `.yml` or `.yaml` file up to 1 MB, including partial
 Runway configs. Invalid YAML and unrelated files are rejected without changing
 settings. It is unavailable during plan resolution or a running operation.

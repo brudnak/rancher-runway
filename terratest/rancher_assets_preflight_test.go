@@ -115,7 +115,7 @@ YAML
 				}
 				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
 			})}}
-			summary, err := checkPlannedRancherAssets(t.Context(), "helm install rancher the-chart --set hostname=fixture.test", "1.36.0", images, catalog, nil)
+			summary, err := checkPlannedRancherAssets(t.Context(), "helm install rancher the-chart --set hostname=fixture.test", "1.36.0", images, catalog, nil, rancherHelmOperationInstall)
 			if (err != nil) != tc.mismatch {
 				t.Fatalf("summary=%s err=%v", summary, err)
 			}
@@ -202,7 +202,7 @@ esac
 				}
 				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
 			})}}
-			summary, err := compareRancherAssets(t.Context(), deployment, images, catalog)
+			summary, err := compareRancherAssets(t.Context(), deployment, images, catalog, false)
 			if (err != nil) != tc.mismatch || readRevision != (tc.revision != "") {
 				t.Fatalf("read index=%t, summary=%s, err=%v", readRevision, summary, err)
 			}

@@ -100,6 +100,12 @@ const parseResolvedPlanText = planText => {
       return
     }
 
+    const chartWarning = trimmed.match(/^System chart preflight:\s*Warning:\s*(.+)$/)
+    if (chartWarning) {
+      current.chartWarning = chartWarning[1]
+      return
+    }
+
     const detailMatch = line.match(/^([^:]+):\s*(.*)$/)
     if (detailMatch) {
       current.details.push({
@@ -218,6 +224,11 @@ const renderPlanCards = (planText, reviewID = '') => {
           </span>
         </summary>
         <div class="setup-ha-card-body">
+          ${card.chartWarning ? `
+            <div data-chart-warning role="status" class="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 break-words dark:border-amber-500/20 dark:bg-amber-500/10 dark:text-amber-200">
+              <strong class="block">System chart warning</strong>
+              ${escapeHtml(card.chartWarning)}
+            </div>` : ''}
           <div class="grid gap-3 lg:grid-cols-3">${details}</div>
           <div class="mt-4 grid gap-3">${commands}</div>
         </div>

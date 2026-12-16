@@ -39,7 +39,8 @@ export async function loadBuildIndex(url, signal, refresh = false, fetcher = fet
 
 function buildEvidence(build, escapeHtml) {
   const field = (label, value) => `<div><dt>${label}</dt><dd>${escapeHtml(value || 'Unavailable')}</dd></div>`
-  const catalogLabel = build.catalogImage === build.reference ? 'server catalog' : 'same-tag assets catalog'
+  const catalogLabel = build.catalogBranch ? escapeHtml(build.catalogBranch)
+    : build.catalogImage === build.reference ? 'server catalog' : 'same-tag assets catalog'
   const chartRows = Object.entries(build.charts || {}).map(([chart, version]) => {
     const catalog = build.catalogVersions?.[chart]
     const match = version && catalog ? catalog.includes(version) : undefined
@@ -49,13 +50,19 @@ function buildEvidence(build, escapeHtml) {
   const catalog = Object.entries(build.catalogVersions || {}).map(([chart, versions]) =>
     field(escapeHtml(chart), versions.join(', ') || 'No versions in index')
   ).join('')
-  return `${chartRows ? `<h6>System charts</h6><dl class="setup-chart-facts">${chartRows}</dl>` : ''}
-    ${build.catalogStatus ? `<p>${escapeHtml(build.catalogStatus)}</p>` : ''}
+  const warning = build.chartWarning ? `
+    <div data-chart-warning role="status" class="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 break-words dark:border-amber-500/20 dark:bg-amber-500/10 dark:text-amber-200">
+      <strong class="block">System chart warning</strong>
+      ${escapeHtml(build.chartWarning)}
+    </div>` : ''
+  return `${warning}${chartRows ? `<h6>System charts</h6><dl class="setup-chart-facts">${chartRows}</dl>` : ''}
+    ${build.catalogStatus && build.catalogStatus !== build.chartWarning ? `<p>${escapeHtml(build.catalogStatus)}</p>` : ''}
     <details><summary>Image and catalog details</summary><dl class="setup-build-facts">
     ${field('Build version', build.version)}
     ${build.agentReference ? field('Agent image', build.agentReference) : ''}
     ${field('Image digest', build.digest)}${field('Source commit', build.revision)}
     ${build.ossRevision ? field('OSS commit', build.ossRevision) : ''}${field('Platform', build.platform)}
+    ${build.catalogBranch ? field('Charts branch', build.catalogBranch) : ''}
     ${build.catalogImage ? field('Catalog image', build.catalogImage) : ''}
     ${build.chartRevision ? field('Charts commit', build.chartRevision) : ''}
     </dl>
@@ -202,7 +209,7 @@ export function pickRancherBuild(dialog, { endpoint, token, docker, label, versi
         throw new Error('Could not verify a matching agent image in the same registry. Retry or choose another build.')
       }
     }
-    if (build.reportPath && !verified.moving && !signal.aborted) {
+    if (build.reportPath && !verified.moving && !verified.chartWarning && !signal.aborted) {
       verifiedReports.set(build.reportPath, { build: verified, at: Date.now() })
     }
     return verified

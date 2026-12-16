@@ -125,11 +125,11 @@ spec:
 	plan := &RancherResolvedPlan{RancherImage: "docker.io/rancher/rancher", RancherImageTag: "v2.16-head@sha256:" + strings.Repeat("a", 64), AgentImage: "docker.io/rancher/rancher-agent:v2.16-head@sha256:" + strings.Repeat("b", 64)}
 	command := buildAutoHelmCommand(rancherHelmOperationInstall, "rancher-latest", "2.16.0", "fixture", plan.RancherImage, plan.RancherImageTag, plan.AgentImage, true)
 	command = strings.Replace(command, "rancher-latest/rancher", chart, 1)
-	if _, err := checkPlannedRancherAssets(t.Context(), command, "1.32.0", nil, nil, plan); err != nil {
+	if _, err := checkPlannedRancherAssets(t.Context(), command, "1.32.0", nil, nil, plan, rancherHelmOperationInstall); err != nil {
 		t.Fatal(err)
 	}
 	write("templates/deployment.yaml", strings.Replace(template, "{{ .Values.image.tag }}", "v2.16-head", 1))
-	if _, err := checkPlannedRancherAssets(t.Context(), command, "1.32.0", nil, nil, plan); err == nil {
+	if _, err := checkPlannedRancherAssets(t.Context(), command, "1.32.0", nil, nil, plan, rancherHelmOperationInstall); err == nil {
 		t.Fatal("rendered chart silently discarded its server pin")
 	}
 }

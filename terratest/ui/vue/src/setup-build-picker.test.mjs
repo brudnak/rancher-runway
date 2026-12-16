@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { setImmediate as tick } from 'node:timers/promises';
+import { runInNewContext } from 'node:vm';
 import { parseHTML } from 'linkedom';
 import { buildDateLabel, filterIndexedBuilds, pickRancherBuild } from '../../static/setup_build_picker.js';
 
@@ -89,6 +90,67 @@ test('only the opened line loads history and only the previewed build can be app
   assert.equal(get('[data-reference]').textContent, older.reference);
   get('[data-use]').click();
   assert.equal(await picked, older.reference);
+});
+
+const chartWarning = 'rancher-webhook@111.0.2+up0.12.2 was withdrawn in rancher/charts#9921. <img>';
+
+test('an external chart warning leaves the exact matching build selectable', async t => {
+  const view = fixture(t);
+  const { get, open, requests } = view;
+  const selected = open();
+  const tag = 'v2.16.1-83eabe0-head';
+  const reference = 'stgregistry.suse.com/rancher/rancher-server:' + tag;
+  requests[0].reply(page([]));
+  await tick();
+  searchHistory(view, tag);
+  requests[1].reply(page([{ ...otherLine, version: tag, reportPath: `reports/v2.16/${tag}.md`, reference }]));
+  await tick();
+  get('.setup-build-toggle').click();
+  requests[2].reply({
+    reference, agentReference: reference.replace('rancher-server:', 'rancher-agent:'),
+    chartWarning, catalogStatus: chartWarning, catalogBranch: 'dev-v2.16<img>',
+    charts: { 'rancher-webhook': '111.0.2+up0.12.2' },
+    catalogVersions: { 'rancher-webhook': ['111.0.2+up0.12.2-rc.3'] },
+  });
+  await tick();
+  assert.ok(get('[data-chart-warning]').textContent.includes(chartWarning));
+  assert.equal(get('[data-evidence]').textContent.split('rancher/charts#9921').length, 2);
+  assert.match(get('[data-evidence]').textContent, /Missing from dev-v2\.16/);
+  assert.doesNotMatch(get('[data-evidence]').textContent, /assets catalog/);
+  assert.equal(get('[data-evidence] img'), null);
+  assert.equal(get('[data-use]').disabled, false);
+  get('[data-use]').click();
+  assert.equal(await selected, reference);
+});
+
+test('review promotes a chart warning once on the affected card and preserves approval and Helm text', () => {
+  const source = readFileSync(new URL('../../static/setup/plan.js', import.meta.url), 'utf8');
+  const { document } = parseHTML(template);
+  const ui = {
+    planCardsEl: document.querySelector('#planCards'), planFallbackEl: document.querySelector('#planFallback'),
+    resolvedPlanHeadingEl: null, reviewResolverLogSummaryEl: null, isLinodeDockerDeployment: () => false,
+    escapeHtml: value => value.replaceAll('<', '&lt;'), planCommandCopies: [],
+  };
+  const render = runInNewContext(source.slice(source.indexOf('const parseResolvedPlanText'), source.indexOf('const completionCopy')) +
+    '\nrenderPlanCards', ui);
+  render(`HA 1
+System chart preflight: Warning: ${chartWarning}
+Requested Rancher: v2.16.1-83eabe0-head
+Helm command 1:
+helm install rancher chart
+HA 2
+System chart preflight: Verified webhook
+Helm command 1:
+helm install rancher chart2`);
+  const [first, second] = ui.planCardsEl.querySelectorAll('.setup-ha-card');
+  const warning = first.querySelector('.setup-ha-card-body > [data-chart-warning]');
+  assert.ok(warning.textContent.includes(chartWarning));
+  assert.equal(first.textContent.split('rancher/charts#9921').length, 2);
+  assert.equal(first.querySelector('img'), null);
+  assert.equal(second.querySelector('[data-chart-warning]'), null);
+  assert.match(second.textContent, /Verified webhook/);
+  assert.equal(document.querySelector('[data-response-action="continue"]').disabled, false);
+  assert.deepEqual([...ui.planCommandCopies], ['helm install rancher chart', 'helm install rancher chart2']);
 });
 
 test('paging keeps focus and line history stays usable after a verification failure', async t => {
@@ -392,7 +454,7 @@ test('long commit searches distinguish observed revisions and permit explicit pr
   await tick();
   const buttons = get('[data-builds]').querySelectorAll('.setup-build-toggle');
   buttons[0].click();
-  requests[2].reply({ ...older, ossRevision: 'ccccccc' + '2'.repeat(33) });
+  requests[2].reply({ ...older, chartWarning, ossRevision: 'ccccccc' + '2'.repeat(33) });
   await tick();
   assert.equal(get('[data-use]').disabled, true);
   assert.match(get('[data-detail-status]').textContent, /OSS commit differs/);
