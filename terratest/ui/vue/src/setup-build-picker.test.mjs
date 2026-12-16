@@ -9,6 +9,7 @@ const template = readFileSync(new URL('../../templates/interactive_setup.html', 
 const build = (line, sha, day) => {
   const version = `v${line}.0-${sha}-head`;
   return { line, version, webhook: 'v0.12.1', created: `2026-11-${day}`,
+    agentReference: `stgregistry.suse.com/rancher/rancher-agent:${version}`,
     reportPath: `reports/v${line}/${version}.md`, reference: `stgregistry.suse.com/rancher/rancher-server:${version}` };
 };
 const head = build('2.17', 'aaaaaaa', '18');
@@ -138,6 +139,51 @@ test('paging keeps focus and line history stays usable after a verification fail
   assert.equal(await picked, '');
 });
 
+test('a server-only preview cannot be selected or cached as a verified pair', async t => {
+  const { get, open, requests } = fixture(t);
+  const picked = open();
+  requests[0].reply(page([head]));
+  await tick();
+  get('.setup-build-toggle').click();
+  requests[1].reply(page([]));
+  requests[2].reply({ reference: head.reference });
+  await tick();
+  assert.equal(get('[data-use]').disabled, true);
+  assert.match(get('[data-detail-error-message]').textContent, /matching agent/);
+  get('[data-detail-retry]').click();
+  assert.equal(requests[3].q.get('report'), head.reportPath);
+  requests[3].reply(head);
+  await tick();
+  assert.match(get('[data-detail-status]').textContent, /Server and agent verified/);
+  assert.ok(get('[data-evidence]').textContent.includes(head.agentReference));
+  get('[data-use]').click();
+  assert.equal(await picked, head.reference);
+});
+
+test('exact HA image requires the same agent tag and registry, including legacy servers', async t => {
+  const { get, open, requests, Event } = fixture(t);
+  const picked = open();
+  requests[0].reply(page([]));
+  await tick();
+  const reference = head.reference.replace('/rancher-server:', '/rancher:');
+  get('[data-direct]').open = true;
+  get('[data-direct-image]').value = reference;
+  for (const agentReference of [older.agentReference, head.agentReference.replace('stgregistry.suse.com', 'docker.io')]) {
+    get('[data-direct-form]').dispatchEvent(new Event('submit'));
+    assert.equal(requests.at(-1).q.get('docker'), '0');
+    requests.at(-1).reply({ reference, agentReference });
+    await tick();
+    assert.equal(get('[data-use]').disabled, true);
+    assert.match(get('[data-detail-error-message]').textContent, /matching agent/);
+  }
+  get('[data-detail-retry]').click();
+  requests.at(-1).reply({ reference, agentReference: head.agentReference });
+  await tick();
+  assert.equal(get('[data-use]').disabled, false);
+  get('[data-use]').click();
+  assert.equal(await picked, reference);
+});
+
 test('exact image verification supports moving tags and enforces Docker compatibility', async t => {
   const { dialog, get, open, requests, Event } = fixture(t, true);
   const picked = open();
@@ -155,6 +201,7 @@ test('exact image verification supports moving tags and enforces Docker compatib
   get('[data-direct-image]').value = reference;
   get('[data-direct-form]').dispatchEvent(new Event('submit'));
   assert.equal(requests[2].q.get('reference'), reference);
+  assert.equal(requests[2].q.get('docker'), '1');
   requests[2].reply({ reference, moving: true });
   await tick();
   assert.equal(get('[data-use]').textContent, 'Use moving tag');

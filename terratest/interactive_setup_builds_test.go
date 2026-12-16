@@ -122,7 +122,7 @@ func TestInteractiveSetupBuildSummarySkipsCatalog(t *testing.T) {
 		imagelookup.VersionLabel:           "v2.17.0-123abcd-head",
 	}}}
 	// No catalog service or companion image is needed for date sorting.
-	got, err := inspectSetupBuildWithDetails(t.Context(), ref, images, nil, false)
+	got, err := inspectSetupBuild(t.Context(), ref, images, nil, setupBuildOptions{summary: true})
 	if err != nil || got.Created != "2026-11-16T23:02:03Z" || got.Version != "v2.17.0-123abcd-head" || !got.Moving || got.Charts != nil || got.CatalogImage != "" {
 		t.Fatalf("unexpected summary: %+v, %v", got, err)
 	}
@@ -150,7 +150,14 @@ func TestInteractiveSetupBuildMetadata(t *testing.T) {
 		Env:    []string{"CATTLE_SERVER_VERSION=v2.16.0-e3599b9-head", "CATTLE_RANCHER_WEBHOOK_VERSION=" + preflightWebhookPin},
 		Labels: map[string]string{imagelookup.SourceLabel: "https://github.com/rancher/rancher", imagelookup.RevisionLabel: preflightServerCommit},
 	}
-	images := setupPickerImages{preflightImages{alias: config, pin: config, assets: {Env: []string{"CHART_COMMIT=" + preflightChartsCommit}}}, map[string]string{}}
+	config.Labels[imagelookup.CanonicalReferenceLabel] = pin
+	const agentPin = "stgregistry.suse.com/rancher/rancher-agent:v2.16.0-e3599b9-head"
+	const agentAlias = "stgregistry.suse.com/rancher/rancher-agent:v2.16.0-head"
+	images := setupPickerImages{preflightImages{
+		alias: config, pin: config, assets: {Env: []string{"CHART_COMMIT=" + preflightChartsCommit}},
+		agentPin:   {Labels: map[string]string{imagelookup.CanonicalReferenceLabel: agentPin}},
+		agentAlias: {},
+	}, map[string]string{}}
 	catalog := &helmLabCatalogService{client: &http.Client{Transport: rancherPlanRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 		var body string
 		switch req.URL.Path {
@@ -163,11 +170,11 @@ func TestInteractiveSetupBuildMetadata(t *testing.T) {
 		}
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
 	})}}
-	got, err := inspectSetupBuild(t.Context(), alias, images, catalog)
+	got, err := inspectSetupBuild(t.Context(), alias, images, catalog, setupBuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Reference != pin || got.Moving || got.Revision != preflightServerCommit || got.Created != "2026-11-16T12:34:56Z" || got.Digest == "" {
+	if got.Reference != pin || got.AgentReference != agentPin || got.Moving || got.Revision != preflightServerCommit || got.Created != "2026-11-16T12:34:56Z" || got.Digest == "" {
 		t.Fatalf("incorrect build identity: %+v", got)
 	}
 	if got.Charts["rancher-webhook"] != preflightWebhookPin || got.Charts["fleet"] != preflightFleetPin || got.Charts["rancher-turtles"] != preflightTurtlesPin ||
@@ -176,8 +183,8 @@ func TestInteractiveSetupBuildMetadata(t *testing.T) {
 	}
 	// An alias may move independently while the picker is open.
 	images.digests[pin] = "sha256:" + strings.Repeat("a", 64)
-	got, err = inspectSetupBuild(t.Context(), alias, images, catalog)
-	if err != nil || got.Reference != alias || !got.Moving || got.CatalogVersions != nil || got.CatalogStatus == "" || got.Charts["fleet"] != preflightFleetPin {
+	got, err = inspectSetupBuild(t.Context(), alias, images, catalog, setupBuildOptions{})
+	if err != nil || got.Reference != alias || got.AgentReference != agentAlias || !got.Moving || got.CatalogVersions != nil || got.CatalogStatus == "" || got.Charts["fleet"] != preflightFleetPin {
 		t.Fatalf("changed alias or unknown catalog presented as verified: %+v, %v", got, err)
 	}
 }
@@ -203,4 +210,103 @@ func TestInteractiveSetupBuildRoutes(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestInteractiveSetupBuildRequiresMatchingAgent(t *testing.T) {
+	const tag = "v2.16.1-83eabe0-head"
+	const server = "stgregistry.suse.com/rancher/rancher-server:" + tag
+	const agent = "stgregistry.suse.com/rancher/rancher-agent:" + tag
+	images := preflightImages{server: {Labels: map[string]string{
+		imagelookup.CanonicalReferenceLabel: "rancher/rancher-server:" + tag,
+	}}}
+	if _, err := inspectSetupBuild(t.Context(), server, images, &helmLabCatalogService{}, setupBuildOptions{}); err == nil || !strings.Contains(err.Error(), agent) {
+		t.Fatalf("expected missing agent to block selection, got %v", err)
+	}
+	images[agent] = imagelookup.ImageConfig{Labels: map[string]string{
+		imagelookup.CanonicalReferenceLabel: "rancher/rancher-agent:v2.16.1-1234567-head",
+	}}
+	if _, err := inspectSetupBuild(t.Context(), server, images, &helmLabCatalogService{}, setupBuildOptions{}); err == nil || !strings.Contains(err.Error(), "mismatched canonical tags") {
+		t.Fatalf("expected mismatched agent to block selection, got %v", err)
+	}
+}
+
+type setupBuildLookup struct {
+	preflightImages
+	calls []string
+	fail  map[string]error
+}
+
+func (s *setupBuildLookup) Inspect(ctx context.Context, req imagelookup.InspectRequest) (imagelookup.InspectResponse, error) {
+	s.calls = append(s.calls, req.Reference)
+	if err := s.fail[req.Reference]; err != nil {
+		return imagelookup.InspectResponse{}, err
+	}
+	return s.preflightImages.Inspect(ctx, req)
+}
+
+func TestInteractiveSetupBuildReportResolvesSameTag(t *testing.T) {
+	const tag = "v2.16.1-83eabe0-head"
+	const prefix = "stgregistry.suse.com/rancher/"
+	const server = prefix + "rancher-server:" + tag
+	const legacy = prefix + "rancher:" + tag
+	const agent = prefix + "rancher-agent:" + tag
+	const assets = prefix + "rancher-assets:" + tag
+	// Even a cached report naming the old repository must resolve to the
+	// production server and the corresponding agent for that exact build.
+	report := strings.Replace(indexedBuildReport("2.16", tag), server, legacy, 1)
+	build, err := parseSetupBuildReport("reports/v2.16/"+tag+".md", []byte(report))
+	if err != nil || build.Reference != legacy {
+		t.Fatalf("unexpected report: %+v, %v", build, err)
+	}
+	serverConfig := func(ref string) imagelookup.ImageConfig {
+		return imagelookup.ImageConfig{Labels: map[string]string{
+			imagelookup.CanonicalReferenceLabel: ref,
+			imagelookup.SourceLabel:             "https://github.com/rancher/rancher-prime.git",
+			imagelookup.OSSRevisionLabel:        "83eabe0306f431333b8631fded8eb75d46ded86b",
+		}}
+	}
+	for _, tc := range []struct {
+		name                  string
+		opts                  setupBuildOptions
+		wantServer, wantAgent string
+		calls                 []string
+	}{
+		{"production", setupBuildOptions{fromReport: true}, server, agent, []string{server, agent, assets}},
+		{"legacy only", setupBuildOptions{fromReport: true}, legacy, agent, []string{server, legacy, agent, assets}},
+		{"direct remains exact", setupBuildOptions{}, legacy, agent, []string{legacy, agent, assets}},
+		{"docker full image", setupBuildOptions{fromReport: true, docker: true}, legacy, "", []string{legacy, assets}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			images := &setupBuildLookup{preflightImages: preflightImages{
+				tc.wantServer: serverConfig(tc.wantServer),
+				agent:         {Labels: map[string]string{imagelookup.CanonicalReferenceLabel: agent}},
+			}}
+			got, err := inspectSetupBuild(t.Context(), build.Reference, images, nil, tc.opts)
+			if err != nil || got.Reference != tc.wantServer || got.AgentReference != tc.wantAgent || !slices.Equal(images.calls, tc.calls) {
+				t.Fatalf("unexpected review: %+v, %v, calls=%v", got, err, images.calls)
+			}
+			if !tc.opts.docker {
+				request, custom, err := parseCustomRancherImageRequest(got.Reference)
+				if err != nil || !custom || request.agentImage != got.AgentReference {
+					t.Fatalf("planner derived a different agent: %+v, %v", request, err)
+				}
+			}
+		})
+	}
+	t.Run("lookup error does not switch repositories", func(t *testing.T) {
+		images := &setupBuildLookup{fail: map[string]error{server: context.DeadlineExceeded}}
+		_, err := inspectSetupBuild(t.Context(), build.Reference, images, nil, setupBuildOptions{fromReport: true})
+		if !errors.Is(err, context.DeadlineExceeded) || !slices.Equal(images.calls, []string{server}) {
+			t.Fatalf("unexpected fallback after %v: %v", err, images.calls)
+		}
+	})
+	t.Run("wrong revision", func(t *testing.T) {
+		cfg := serverConfig(server)
+		cfg.Labels[imagelookup.OSSRevisionLabel] = strings.Repeat("a", 40)
+		images := preflightImages{server: cfg, agent: {Labels: map[string]string{imagelookup.CanonicalReferenceLabel: agent}}}
+		_, err := inspectSetupBuild(t.Context(), build.Reference, images, nil, setupBuildOptions{fromReport: true})
+		if err == nil || !strings.Contains(err.Error(), "public OSS revision") {
+			t.Fatalf("expected conflicting report revision to block selection, got %v", err)
+		}
+	})
 }

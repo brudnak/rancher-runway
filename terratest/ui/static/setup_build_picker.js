@@ -53,6 +53,7 @@ function buildEvidence(build, escapeHtml) {
     ${build.catalogStatus ? `<p>${escapeHtml(build.catalogStatus)}</p>` : ''}
     <details><summary>Image and catalog details</summary><dl class="setup-build-facts">
     ${field('Build version', build.version)}
+    ${build.agentReference ? field('Agent image', build.agentReference) : ''}
     ${field('Image digest', build.digest)}${field('Source commit', build.revision)}
     ${build.ossRevision ? field('OSS commit', build.ossRevision) : ''}${field('Platform', build.platform)}
     ${build.catalogImage ? field('Catalog image', build.catalogImage) : ''}
@@ -188,12 +189,19 @@ export function pickRancherBuild(dialog, { endpoint, token, docker, label, versi
     const cached = verifiedReports.get(build.reportPath)
     if (cached && Date.now() - cached.at < indexCacheTTL) return cached.build
 
-    const params = build.reportPath ? { report: build.reportPath, docker: docker ? '1' : '0' } : { reference: build.reference }
+    const params = build.reportPath ? { report: build.reportPath } : { reference: build.reference }
+    params.docker = docker ? '1' : '0'
     const response = await fetch(urlFor(params), { signal, credentials: 'same-origin', cache: 'no-store' })
     if (!response.ok) throw new Error((await response.text()).trim() || 'Could not verify this image.')
     const verified = await response.json()
     if (!verified.reference) throw new Error('The registry did not return an image reference.')
     if (docker && !/\/rancher\/rancher:/.test(verified.reference)) throw new Error('Choose a full rancher/rancher image for Linode Docker.')
+    if (!docker) {
+      const server = /^([^/]+)\/rancher\/rancher(?:-server)?:([^/:@\s]+)$/.exec(verified.reference)
+      if (!server || verified.agentReference !== `${server[1]}/rancher/rancher-agent:${server[2]}`) {
+        throw new Error('Could not verify a matching agent image in the same registry. Retry or choose another build.')
+      }
+    }
     if (build.reportPath && !verified.moving && !signal.aborted) {
       verifiedReports.set(build.reportPath, { build: verified, at: Date.now() })
     }
@@ -217,7 +225,7 @@ export function pickRancherBuild(dialog, { endpoint, token, docker, label, versi
     heading.textContent = title
     showDate(build.created)
     field('[data-reference]').textContent = build.reference || build.version
-    status.textContent = 'Verifying image and chart versions…'
+    status.textContent = docker ? 'Verifying image and chart versions…' : 'Verifying server, agent and chart versions…'
     if (build.reportURL) {
       const link = field('[data-report-link]')
       link.href = build.reportURL
@@ -241,7 +249,8 @@ export function pickRancherBuild(dialog, { endpoint, token, docker, label, versi
         showDate(verified.created || build.created)
         field('[data-reference]').textContent = verified.reference
         field('[data-evidence]').innerHTML = buildEvidence(verified, escapeHtml)
-        status.textContent = verified.reference === currentVersion ? 'Image verified · Matches the version field' : 'Image verified'
+        status.textContent = docker ? 'Image verified' : 'Server and agent verified'
+        if (verified.reference === currentVersion) status.textContent += ' · Matches the version field'
         const tagPrefix = tagCommit(build.version)
         const needsLongerMatch = requestedCommit && requestedCommit.length > tagPrefix.length
         const ossCommit = /^[a-f0-9]{40}$/i.test(verified.ossRevision) ? verified.ossRevision.toLowerCase() : ''

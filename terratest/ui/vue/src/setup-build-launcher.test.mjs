@@ -16,6 +16,7 @@ function setup(pickRancherBuild) {
   const button = { disabled: false, isConnected: true, addEventListener() {} };
   const ui = {
     URLSearchParams, versions: ['v2.16.0', 'v2.17.0'], manualCommands: ['helm install rancher custom/chart'],
+    agentImages: ['custom/rancher-agent:first', 'custom/rancher-agent:second'],
     setupMode: 'manual', deploymentType: 'ha-rke2', token: 'fixture',
     setupRootEl: { dataset: { phase: 'editor' } },
     chooseRancherVersionEl: button, setupBuildTargetEl: { value: '1' },
@@ -39,7 +40,32 @@ test('selecting a build from manual mode updates only the chosen version row', a
   assert.equal(request.version, 'v2.17.0');
   assert.equal(ui.setupMode, 'auto');
   assert.deepEqual(ui.versions, ['v2.16.0', reference]);
+  assert.deepEqual(ui.agentImages, ['custom/rancher-agent:first', '']);
   assert.deepEqual(ui.manualCommands, ['helm install rancher custom/chart']);
+});
+
+test('a new wizard selection replaces both halves of an old pinned build', async () => {
+  const registry = 'stgregistry.suse.com/rancher';
+  const server = `${registry}/rancher-server:v2.16.1-83eabe0-head`;
+  const { ui, button } = setup(async () => server);
+  ui.setupMode = 'auto';
+  ui.versions[0] = `${registry}/rancher-server:v2.16.1-aaaaaaa-head@sha256:${'a'.repeat(64)}`;
+  ui.agentImages[0] = `${registry}/rancher-agent:v2.16.1-aaaaaaa-head@sha256:${'b'.repeat(64)}`;
+  let savedAgents;
+  ui.saveDeploymentVersions = () => { savedAgents = ui.agentImages.slice(); };
+  await ui.openBuildPicker(0, button);
+  assert.deepEqual(ui.versions, [server, 'v2.17.0']);
+  assert.deepEqual(savedAgents, ['', 'custom/rancher-agent:second']);
+});
+
+test('agent derivation handles both server repositories without copying a server digest', () => {
+  const derive = runInNewContext(source.slice(source.indexOf('const deriveAgentImage ='), source.indexOf('const ensureManualRows =')) +
+    '\nderiveAgentImage');
+  for (const repository of ['rancher', 'rancher-server']) {
+    const server = `stgregistry.suse.com/rancher/${repository}:v2.16.1-83eabe0-head`;
+    assert.equal(derive(server), 'stgregistry.suse.com/rancher/rancher-agent:v2.16.1-83eabe0-head');
+    assert.equal(derive(`${server}@sha256:${'a'.repeat(64)}`), '');
+  }
 });
 
 test('closing the wizard preserves manual mode and version rows', async () => {
@@ -47,6 +73,7 @@ test('closing the wizard preserves manual mode and version rows', async () => {
   await ui.openBuildPicker(0, button);
   assert.equal(ui.setupMode, 'manual');
   assert.deepEqual(ui.versions, ['v2.16.0', 'v2.17.0']);
+  assert.deepEqual(ui.agentImages, ['custom/rancher-agent:first', 'custom/rancher-agent:second']);
 });
 
 test('a pending choice cannot apply after setup becomes locked or deployment changes', async () => {

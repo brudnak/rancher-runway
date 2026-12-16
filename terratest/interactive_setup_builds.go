@@ -139,6 +139,7 @@ func findSetupBuilds(ctx context.Context, query string, docker bool, list ranche
 }
 
 type setupBuildDetails struct {
+	AgentReference  string              `json:"agentReference,omitempty"`
 	Reference       string              `json:"reference"`
 	Digest          string              `json:"digest"`
 	Created         string              `json:"created"`
@@ -154,11 +155,13 @@ type setupBuildDetails struct {
 	CatalogVersions map[string][]string `json:"catalogVersions,omitempty"`
 }
 
-func inspectSetupBuild(ctx context.Context, ref string, images systemChartImageLookup, catalog *helmLabCatalogService) (setupBuildDetails, error) {
-	return inspectSetupBuildWithDetails(ctx, ref, images, catalog, true)
+type setupBuildOptions struct {
+	fromReport bool
+	docker     bool
+	summary    bool
 }
 
-func inspectSetupBuildWithDetails(ctx context.Context, ref string, images systemChartImageLookup, catalog *helmLabCatalogService, details bool) (setupBuildDetails, error) {
+func inspectSetupBuild(ctx context.Context, ref string, images systemChartImageLookup, catalog *helmLabCatalogService, opts setupBuildOptions) (setupBuildDetails, error) {
 	registry, repository, tag, err := imagelookup.ParseRegistryImage(ref)
 	if err != nil || !slices.Contains(registrycatalog.Preferred, registry) || !imagelookup.IsRancherServerRepository(repository) {
 		return setupBuildDetails{}, &imagelookup.InputError{Message: "choose a tagged Rancher server image in a listed registry"}
@@ -166,7 +169,26 @@ func inspectSetupBuildWithDetails(ctx context.Context, ref string, images system
 	inspect := func(reference string) (imagelookup.InspectResponse, error) {
 		return images.Inspect(ctx, imagelookup.InspectRequest{Reference: reference, Platform: "linux/amd64", SkipTagMetadata: true})
 	}
-	image, err := inspect(registry + "/" + repository + ":" + tag)
+	// A Ranch Hand report identifies a build by tag. Its repository can
+	// predate the server split. Use the planner's repository order and only
+	// try another path on a confirmed miss. User-entered paths stay exact.
+	repositories := []string{repository}
+	switch {
+	case opts.docker:
+		if !opts.fromReport && repository != "rancher/rancher" {
+			return setupBuildDetails{}, &imagelookup.InputError{Message: "choose a full rancher/rancher image for Linode Docker"}
+		}
+		repositories = []string{"rancher/rancher"}
+	case opts.fromReport:
+		repositories = imagelookup.RancherServerRepositories()
+	}
+	var image imagelookup.InspectResponse
+	for _, repository = range repositories {
+		image, err = inspect(registry + "/" + repository + ":" + tag)
+		if !imagelookup.RegistryNotFound(err) {
+			break
+		}
+	}
 	if err != nil {
 		return setupBuildDetails{}, err
 	}
@@ -184,10 +206,9 @@ func inspectSetupBuildWithDetails(ctx context.Context, ref string, images system
 			result.Created = created.UTC().Format(time.RFC3339)
 		}
 	}
-	if !details {
+	if opts.summary {
 		return result, nil
 	}
-	result.Charts, _ = rancherSystemChartRequirements(ctx, image, env, images, catalog, false)
 
 	// A moving alias may identify its immutable build in either the canonical
 	// OCI label or CATTLE_SERVER_VERSION. Use it only after checking that the
@@ -215,6 +236,30 @@ func inspectSetupBuildWithDetails(ctx context.Context, ref string, images system
 			}
 		}
 	}
+
+	// Verify the final tag (including any alias pin) before optional chart
+	// lookups. Standalone Docker runs the full image without a separate agent.
+	if !opts.docker {
+		agentRef := registry + "/rancher/rancher-agent:" + tag
+		agent, err := inspect(agentRef)
+		if err != nil {
+			if imagelookup.RegistryNotFound(err) {
+				return setupBuildDetails{}, fmt.Errorf("matching agent image %s was not found. Retry after publication or choose another build", agentRef)
+			}
+			return setupBuildDetails{}, err
+		}
+		server := image.Provenance()
+		if err := validateExactHeadImagePair(tag, server, agent.Provenance()); err != nil {
+			return setupBuildDetails{}, err
+		}
+		if opts.fromReport {
+			if err := imagelookup.ValidatePatchHeadServerProvenance(tag, server); err != nil {
+				return setupBuildDetails{}, err
+			}
+		}
+		result.AgentReference = agentRef
+	}
+	result.Charts, _ = rancherSystemChartRequirements(ctx, image, env, images, catalog, false)
 
 	// The selected Helm chart determines the deployment's assets. Only compare
 	// with an identified catalog, and report exactly which image supplied it.
@@ -268,35 +313,24 @@ func (s *interactiveServer) handleRancherBuilds(w http.ResponseWriter, r *http.R
 		s.handleSetupBuildIndex(w, r)
 		return
 	}
-	if query.Has("report") {
+	if query.Has("report") || query.Has("reference") {
 		ctx, cancel := context.WithTimeout(r.Context(), imagelookup.InspectTimeout)
 		defer cancel()
-		build, _, err := s.buildIndex.report(ctx, query.Get("report"), false)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		reference := build.Reference
-		if query.Get("docker") == "1" {
-			registry, _, tag, _ := imagelookup.ParseRegistryImage(reference)
-			reference = registry + "/rancher/rancher:" + tag
+		opts := setupBuildOptions{fromReport: query.Has("report"), docker: query.Get("docker") == "1"}
+		reference := query.Get("reference")
+		if opts.fromReport {
+			build, _, err := s.buildIndex.report(ctx, query.Get("report"), false)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			reference = build.Reference
+		} else {
+			opts.summary = query.Get("summary") == "1"
 		}
 		images := newPreferredRancherImageLookupService()
 		defer images.CloseIdleConnections()
-		result, err := inspectSetupBuild(ctx, reference, images, &helmLabCatalogService{})
-		if err != nil {
-			http.Error(w, imagelookup.SafeError(err), imagelookup.HTTPStatus(err))
-			return
-		}
-		writeJSON(w, result)
-		return
-	}
-	if query.Has("reference") {
-		ctx, cancel := context.WithTimeout(r.Context(), imagelookup.InspectTimeout)
-		defer cancel()
-		images := newPreferredRancherImageLookupService()
-		defer images.CloseIdleConnections()
-		result, err := inspectSetupBuildWithDetails(ctx, query.Get("reference"), images, &helmLabCatalogService{}, query.Get("summary") != "1")
+		result, err := inspectSetupBuild(ctx, reference, images, &helmLabCatalogService{}, opts)
 		if err != nil {
 			http.Error(w, imagelookup.SafeError(err), imagelookup.HTTPStatus(err))
 			return

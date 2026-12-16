@@ -35,6 +35,8 @@ const openBuildPicker = async (index, button) => {
       renderLinodeImageSearch()
     } else {
       versions[index] = reference
+      // Let the resolver derive the verified match, even if this row had an older agent pin.
+      agentImages[index] = ''
     }
     setupMode = 'auto'
     saveDeploymentVersions()
@@ -550,7 +552,10 @@ const buildSeedHelmCommand = index => {
 const deriveAgentImage = value => {
 	const image = String(value || '').trim()
 	if (/\/rancher-agent:[^/]+$/.test(image)) return image
-	if (/\/rancher:[^/]+$/.test(image)) return image.replace(/\/rancher:([^/]+)$/, '/rancher-agent:$1')
+	// A pinned server needs a separately verified agent digest.
+	if (image.includes('@')) return ''
+	const agent = image.replace(/\/rancher(?:-server)?:([^/]+)$/, '/rancher-agent:$1')
+	if (agent !== image) return agent
 	const version = normalizeVersion(image)
 	if (rcsRancherVersionPattern.test(version)) {
 		return `stgregistry.suse.com/rancher/rancher-agent:v${version}`

@@ -45,6 +45,12 @@ func InspectProvenance(ctx context.Context, service *Service, reference string) 
 		return Provenance{Reference: reference}, false, fmt.Errorf("%s", SafeError(err))
 	}
 
+	return response.Provenance(), true, nil
+}
+
+// Provenance extracts the same identity used by the plan resolver without
+// fetching an already inspected manifest again.
+func (response InspectResponse) Provenance() Provenance {
 	serverVersion := ""
 	for _, entry := range response.Config.Env {
 		if value, ok := strings.CutPrefix(entry, "CATTLE_SERVER_VERSION="); ok {
@@ -63,7 +69,7 @@ func InspectProvenance(ctx context.Context, service *Service, reference string) 
 		Revision:           SafeOCIProvenanceLabel(labels[RevisionLabel]),
 		OSSRevision:        SafeOCIProvenanceLabel(labels[OSSRevisionLabel]),
 		CanonicalReference: SafeOCIProvenanceLabel(labels[CanonicalReferenceLabel]),
-	}, true, nil
+	}
 }
 
 func ValidatePatchHeadServerProvenance(version string, server Provenance) error {

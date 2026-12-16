@@ -64,14 +64,18 @@ case "$1" in
   *) exit 1 ;;
 esac
 `)
-	for _, requested := range []string{"2.16.0-d492998-head", "2.17.0-721d53e-head", "head"} {
+	for _, requested := range []string{
+		"2.16.0-d492998-head", "2.17.0-721d53e-head", "head",
+		"2.16.1-83eabe0-head", "stgregistry.suse.com/rancher/rancher-server:v2.16.1-83eabe0-head",
+	} {
 		t.Run(requested, func(t *testing.T) {
 			viper.Reset()
 			viper.Set("deployment.type", deploymentTypeHostedTenantK3S)
 			viper.Set("rancher.version", requested)
 			viper.Set("rancher.distro", "auto")
 			viper.Set("rancher.bootstrap_password", "fixture")
-			tag := imagelookup.NormalizeDockerRancherTag(requested)
+			version := strings.TrimPrefix(requested, "stgregistry.suse.com/rancher/rancher-server:")
+			tag := imagelookup.NormalizeDockerRancherTag(version)
 			registry := "stgregistry.suse.com"
 			if requested == "head" {
 				registry = "docker.io"
@@ -86,7 +90,7 @@ esac
 				}
 				sha := ""
 				if requested != "head" {
-					sha = strings.Split(requested, "-")[1] + strings.Repeat("a", 33)
+					sha = strings.Split(version, "-")[1] + strings.Repeat("a", 33)
 				}
 				return imagelookup.Provenance{Reference: reference, Digest: "sha256:" + strings.Repeat("b", 64), BuildVersion: tag, SourceURL: "https://github.com/rancher/rancher-prime", OSSRevision: sha, CanonicalReference: repository + ":" + tag}, true, nil
 			}
